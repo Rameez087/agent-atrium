@@ -1,0 +1,996 @@
+use crate::{
+    art::{self, rect, Frame, Theme, BG, HEIGHT, INK, LINE, MUTED, PANEL, PINK, WIDTH, ZONES},
+    discovery::Discovery,
+    model::{self, Agent, Status},
+    skins,
+};
+use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Scale, Window, WindowOptions};
+use std::{
+    collections::HashMap,
+    error::Error,
+    io,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const PAGE: usize = 8;
+const SEATS: [usize; Status::COUNT] = [12, 8, 12, 4, 8, 4, 3, 3];
+#[cfg(windows)]
+const FULLSCREEN_BUTTON: art::Rect = rect(346, 16, 109, 36);
+#[cfg(windows)]
+const SKIN_BUTTON: art::Rect = rect(419, 366, 133, 14);
+#[cfg(windows)]
+const LINK_BUTTON: art::Rect = rect(555, 366, 63, 14);
+#[cfg(not(windows))]
+const SKIN_BUTTON: art::Rect = rect(419, 366, 199, 14);
+const FILTERS: [Option<Status>; Status::COUNT + 1] = [
+    None,
+    Some(Status::Waiting),
+    Some(Status::Approval),
+    Some(Status::Working),
+    Some(Status::Idle),
+    Some(Status::Done),
+    Some(Status::Failed),
+    Some(Status::Interrupted),
+    Some(Status::Closed),
+];
+
+pub fn source(dir: &Path, demo: Option<u16>, discovered: &mut Discovery) -> io::Result<Vec<Agent>> {
+    match demo {
+        Some(count) => Ok(model::demo(count.into())),
+        None => {
+            let mut agents = discovered.merge(model::load(dir)?);
+            skins::apply(dir, &mut agents);
+            Ok(agents)
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+fn scene_cursor(point: (f32, f32), window: (usize, usize)) -> Option<(i32, i32)> {
+    let (width, height) = (window.0 as f32, window.1 as f32);
+    if width == 0.0 || height == 0.0 {
+        return None;
+    }
+    let (scene_width, scene_height) = if width / height < WIDTH as f32 / HEIGHT as f32 {
+        (width, (width / (WIDTH as f32 / HEIGHT as f32)).floor())
+    } else {
+        ((height * (WIDTH as f32 / HEIGHT as f32)).floor(), height)
+    };
+    let x = point.0 - ((width - scene_width) / 2.0).floor();
+    let y = point.1 - ((height - scene_height) / 2.0).floor();
+    if x < 0.0 || y < 0.0 || x >= scene_width || y >= scene_height {
+        return None;
+    }
+    Some((
+        (x * WIDTH as f32 / scene_width) as i32,
+        (y * HEIGHT as f32 / scene_height) as i32,
+    ))
+}
+
+type Point = (i32, i32);
+const CENTER_AISLE: i32 = 202;
+const CROSS_AISLE: i32 = 213;
+const ENTRY: Point = (CENTER_AISLE, 333);
+
+#[derive(Clone, Copy)]
+struct Motion {
+    route: [Point; 6],
+    since: Instant,
+}
+
+impl Motion {
+    fn new(start: Point, end: Point, since: Instant) -> Self {
+        fn aisle(x: i32) -> i32 {
+            match x {
+                ..=121 => 117,
+                122..=278 => CENTER_AISLE,
+                _ => 286,
+            }
+        }
+
+        if start == end {
+            return Self {
+                route: [end; 6],
+                since,
+            };
+        }
+
+        let from = aisle(start.0);
+        let to = aisle(end.0);
+        let crossing = if from == to { end.1 } else { CROSS_AISLE };
+        Self {
+            route: [
+                start,
+                (from, start.1),
+                (from, crossing),
+                (to, crossing),
+                (to, end.1),
+                end,
+            ],
+            since,
+        }
+    }
+
+    fn end(self) -> Point {
+        self.route[5]
+    }
+
+    fn point(self, now: Instant) -> (Point, i32, bool) {
+        let elapsed = now.saturating_duration_since(self.since).as_millis();
+        let mut distance = (elapsed / 6).min(i32::MAX as u128) as i32;
+        for pair in self.route.windows(2) {
+            let (x, y) = pair[0];
+            let dx = pair[1].0 - x;
+            let dy = pair[1].1 - y;
+            let length = dx.abs() + dy.abs();
+            if distance < length {
+                let step = (elapsed / 95 % 3) as i32 - 1;
+                return (
+                    (x + dx.signum() * distance, y + dy.signum() * distance),
+                    step,
+                    true,
+                );
+            }
+            distance -= length;
+        }
+        (self.end(), 0, false)
+    }
+}
+
+pub struct View {
+    theme: Theme,
+    still: bool,
+    selected: Option<String>,
+    filter: usize,
+    page: usize,
+    search: String,
+    searching: bool,
+    motions: HashMap<String, Motion>,
+    hit_sprites: Vec<(art::Rect, String)>,
+    rows: Vec<String>,
+    pages: usize,
+    started: Instant,
+}
+
+impl View {
+    pub fn new(theme: Theme, still: bool) -> Self {
+        Self {
+            theme,
+            still,
+            selected: None,
+            filter: 0,
+            page: 0,
+            search: String::new(),
+            searching: false,
+            motions: HashMap::new(),
+            hit_sprites: Vec::new(),
+            rows: Vec::new(),
+            pages: 1,
+            started: Instant::now(),
+        }
+    }
+
+    fn cycle_filter(&mut self) {
+        self.filter = (self.filter + 1) % FILTERS.len();
+        self.page = 0;
+    }
+
+    fn matches(&self, agent: &Agent) -> bool {
+        FILTERS[self.filter].is_none_or(|status| agent.status == status)
+            && (self.search.is_empty()
+                || agent.name.to_lowercase().contains(&self.search)
+                || agent.id.to_lowercase().contains(&self.search))
+    }
+
+    fn page_by(&mut self, next: bool) {
+        self.page = if next {
+            (self.page + 1).min(self.pages - 1)
+        } else {
+            self.page.saturating_sub(1)
+        };
+    }
+
+    fn select_row(&mut self, next: bool) {
+        let Some(first) = self.rows.first() else {
+            return;
+        };
+        let current = self
+            .selected
+            .as_ref()
+            .and_then(|id| self.rows.iter().position(|row| id == row));
+        let id = current.map_or(first, |i| {
+            &self.rows[if next {
+                (i + 1).min(self.rows.len() - 1)
+            } else {
+                i.saturating_sub(1)
+            }]
+        });
+        self.selected = Some(id.clone());
+    }
+
+    fn cycle_skin(&self, agents: &mut [Agent], dir: &Path, demo: bool) -> io::Result<()> {
+        if let Some(agent) = agents.iter_mut().find(|a| self.is_selected(a)) {
+            let skin = agent.skin.next();
+            if !demo {
+                skins::save(dir, agent, skin)?;
+            }
+            agent.skin = skin;
+        }
+        Ok(())
+    }
+
+    fn target_at(&self, x: i32, y: i32) -> Option<&str> {
+        if rect(419, 174, 199, 128).hit(x, y) {
+            self.rows.get(((y - 174) / 16) as usize).map(String::as_str)
+        } else {
+            self.hit_sprites
+                .iter()
+                .rev()
+                .find(|(r, _)| r.hit(x, y))
+                .map(|(_, id)| id.as_str())
+        }
+    }
+
+    fn click(&mut self, x: i32, y: i32) {
+        if rect(461, 16, 163, 36).hit(x, y) {
+            self.theme = self.theme.toggle();
+        } else if rect(515, 123, 101, 20).hit(x, y) {
+            self.cycle_filter();
+        } else if rect(419, 148, 199, 21).hit(x, y) {
+            self.searching = true;
+            return;
+        } else if rect(418, 310, 36, 17).hit(x, y) {
+            self.page_by(false);
+        } else if rect(584, 310, 34, 17).hit(x, y) {
+            self.page_by(true);
+        } else if let Some(id) = self.target_at(x, y) {
+            self.selected = Some(id.to_owned());
+        }
+        self.searching = false;
+    }
+
+    pub fn draw(&mut self, f: &mut Frame, agents: &[Agent], demo: bool, error: Option<&str>) {
+        f.pixels.fill(BG);
+        f.fill(rect(14, 16, 31, 34), 0x513747);
+        f.fill(rect(16, 18, 27, 30), 0x6a4556);
+        for (dx, dy) in [(0, -5), (-5, 0), (5, 0), (-3, 5), (3, 5)] {
+            f.disc(29 + dx, 32 + dy, 4, PINK);
+        }
+        f.disc(29, 32, 2, 0xfdde9a);
+        f.text(54, 17, "AGENT ATRIUM", INK, 2);
+        f.text(
+            55,
+            40,
+            if demo {
+                "DEMO  /  TERMINAL AGENTS"
+            } else {
+                "LIVE  /  TERMINAL AGENTS"
+            },
+            MUTED,
+            1,
+        );
+        f.box_fill(rect(461, 16, 163, 36), LINE, PANEL);
+        f.text(472, 23, self.theme.label(), PINK, 1);
+        f.text(472, 37, "T  Change theme", MUTED, 1);
+        #[cfg(windows)]
+        {
+            f.box_fill(FULLSCREEN_BUTTON, LINE, PANEL);
+            f.text(353, 23, "Fullscreen", INK, 1);
+            f.text(353, 37, "F11  Toggle", MUTED, 1);
+        }
+
+        art::room_background(f, self.theme);
+        self.draw_agents(f, agents);
+        f.text(25, 354, "Select an agent to see what it needs", MUTED, 1);
+        self.draw_roster(f, agents, demo);
+        if let Some(message) = error {
+            f.text(15, 385, &clip(message, 75), Status::Failed.color(), 1);
+        } else if agents.is_empty() {
+            f.text(15, 385, "Watching for local Claude Code sessions", MUTED, 1);
+        } else {
+            f.text(
+                15,
+                385,
+                "T Theme   S Skin   / Search   F Filter   M Motion   PgUp/PgDn",
+                MUTED,
+                1,
+            );
+        }
+    }
+
+    fn draw_agents(&mut self, f: &mut Frame, agents: &[Agent]) {
+        let now = Instant::now();
+        let mut groups: [Vec<&Agent>; Status::COUNT] = std::array::from_fn(|_| Vec::new());
+        for agent in agents {
+            groups[agent.status.zone()].push(agent);
+        }
+        let old_motions = std::mem::take(&mut self.motions);
+        let mut display = Vec::new();
+        self.hit_sprites.clear();
+
+        for (zone, group) in groups.into_iter().enumerate() {
+            let r = ZONES[zone];
+            let seats = SEATS[zone];
+            let mut visible: Vec<_> = group.iter().copied().take(seats).collect();
+            if let Some(selected) = group.iter().skip(seats).find(|a| self.is_selected(a)) {
+                visible[seats - 1] = selected;
+            }
+            let count = group.len();
+            let total = count.to_string();
+            f.fill(rect(r.x, r.y + 1, r.w, 13), 0x332e38);
+            if let Some(status) = FILTERS
+                .iter()
+                .flatten()
+                .find(|status| status.zone() == zone)
+            {
+                f.fill(rect(r.x, r.y + 14, r.w, 2), status.color());
+            }
+            f.text(r.x + 2, r.y + 4, self.theme.zones()[zone], INK, 1);
+            f.text(
+                r.x + r.w - 2 - total.len() as i32 * 8,
+                r.y + 4,
+                &total,
+                INK,
+                1,
+            );
+            if count > seats {
+                let label = format!("+{} more", count - seats);
+                let width = label.len() as i32 * 8 + 4;
+                f.fill(rect(r.x + r.w - width, r.y + r.h - 9, width, 9), 0x332e38);
+                f.text(r.x + r.w - width + 2, r.y + r.h - 8, &label, PINK, 1);
+            }
+            for (seat, agent) in visible.into_iter().enumerate() {
+                let end = location(zone, seat);
+                let motion = match old_motions.get(&agent.id) {
+                    _ if self.still => Motion::new(end, end, now),
+                    Some(old) if old.end() == end => *old,
+                    Some(old) => Motion::new(old.point(now).0, end, now),
+                    None => Motion::new(ENTRY, end, now),
+                };
+                self.motions.insert(agent.id.clone(), motion);
+                let ((x, y), step, moving) = if self.still {
+                    (end, 0, false)
+                } else {
+                    motion.point(now)
+                };
+                let shift = if !self.still && !moving && agent.status == Status::Idle {
+                    let tick = self.started.elapsed().as_millis() as usize / 350;
+                    [0, 1, 3, 4, 3, 1][(tick + seat) % 6]
+                } else {
+                    0
+                };
+                display.push((x + shift, y, step, agent, zone == 0 && !moving));
+            }
+        }
+        display.sort_by_key(|&(_, y, _, agent, _)| (self.is_selected(agent), y));
+        for (x, y, step, agent, seated) in display {
+            let seed = agent.id.bytes().fold(0_usize, |hash, b| {
+                hash.wrapping_mul(31).wrapping_add(b as usize)
+            });
+            art::sprite(
+                f,
+                self.theme,
+                x,
+                y,
+                seed,
+                agent.status,
+                self.is_selected(agent),
+                step,
+                seated,
+                agent.skin,
+            );
+            self.hit_sprites
+                .push((rect(x - 8, y - 13, 19, 25), agent.id.clone()));
+        }
+        if !self.still && self.theme == Theme::Dojo {
+            let tick = self.started.elapsed().as_millis() as i32 / 150;
+            for (i, (px, py)) in [(44, 147), (86, 176), (43, 203)].into_iter().enumerate() {
+                let drift = (tick + i as i32 * 9) % 24;
+                f.fill(rect(px + drift, py + drift / 2, 2, 1), PINK);
+            }
+        }
+    }
+
+    fn is_selected(&self, agent: &Agent) -> bool {
+        self.selected.as_deref() == Some(&agent.id)
+    }
+
+    fn draw_roster(&mut self, f: &mut Frame, agents: &[Agent], _demo: bool) {
+        let waiting = agents
+            .iter()
+            .filter(|a| a.status == Status::Waiting)
+            .count();
+        let approval = agents
+            .iter()
+            .filter(|a| a.status == Status::Approval)
+            .count();
+        let failed = agents.iter().filter(|a| a.status == Status::Failed).count();
+        let done = agents.iter().filter(|a| a.status == Status::Done).count();
+        f.box_fill(rect(413, 69, 213, 47), LINE, PANEL);
+        let attention = if waiting + approval + failed == 0 {
+            PINK
+        } else {
+            Status::Waiting.color()
+        };
+        f.text(
+            422,
+            78,
+            &format!("{waiting} INPUT / {approval} APPROVE"),
+            attention,
+            1,
+        );
+        f.text(
+            422,
+            96,
+            &clip(&format!("{done} done  /  {failed} failed"), 24),
+            MUTED,
+            1,
+        );
+        f.box_fill(rect(413, 120, 213, 262), LINE, PANEL);
+        f.text(421, 130, &format!("ROSTER {}", agents.len()), INK, 1);
+        f.box_fill(rect(515, 123, 101, 20), LINE, BG);
+        let label = FILTERS[self.filter].map_or("All", Status::label);
+        f.text(522, 130, &format!("{label} >"), MUTED, 1);
+        f.box_fill(
+            rect(419, 148, 199, 21),
+            if self.searching { PINK } else { LINE },
+            BG,
+        );
+        let search = if self.search.is_empty() {
+            if self.searching {
+                "Type a name..."
+            } else {
+                "/ Search agents"
+            }
+        } else {
+            &self.search
+        };
+        f.text(425, 155, &clip(search, 23), MUTED, 1);
+
+        let mut roster: Vec<_> = agents.iter().filter(|agent| self.matches(agent)).collect();
+        roster.sort_by(|a, b| {
+            priority(a.status)
+                .cmp(&priority(b.status))
+                .then_with(|| b.updated.cmp(&a.updated))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        self.pages = roster.len().div_ceil(PAGE).max(1);
+        self.page = self.page.min(self.pages - 1);
+        self.rows.clear();
+        for (row, agent) in roster.iter().skip(self.page * PAGE).take(PAGE).enumerate() {
+            let y = 174 + row as i32 * 16;
+            let selected = self.is_selected(agent);
+            f.fill(
+                rect(419, y, 199, 15),
+                if selected {
+                    0x494052
+                } else if row % 2 == 0 {
+                    0x2b2d3c
+                } else {
+                    PANEL
+                },
+            );
+            f.fill(rect(424, y + 5, 5, 5), agent.status.color());
+            if agent.skin.accent().is_some() {
+                agent.skin.marker(f, 434, y + 4, 1);
+            }
+            let caption = if agent.parent.is_some() {
+                format!("> {}", agent.name)
+            } else {
+                agent.name.clone()
+            };
+            let name_x = if agent.skin.accent().is_some() {
+                446
+            } else {
+                433
+            };
+            let status_x = 618 - agent.status.label().len() as i32 * 8;
+            let chars = ((status_x - name_x - 4) / 8) as usize;
+            f.text(name_x, y + 4, &clip(&caption, chars), INK, 1);
+            f.text(
+                status_x,
+                y + 4,
+                agent.status.label(),
+                agent.status.color(),
+                1,
+            );
+            self.rows.push(agent.id.clone());
+        }
+        if self.rows.is_empty() {
+            f.text(
+                426,
+                184,
+                if agents.is_empty() {
+                    "No agents yet"
+                } else {
+                    "No matching agents"
+                },
+                MUTED,
+                1,
+            );
+        }
+        f.box_fill(rect(419, 310, 35, 17), LINE, BG);
+        f.box_fill(rect(584, 310, 34, 17), LINE, BG);
+        f.text(432, 315, "<", if self.page > 0 { INK } else { MUTED }, 1);
+        f.text(
+            597,
+            315,
+            ">",
+            if self.page + 1 < self.pages {
+                INK
+            } else {
+                MUTED
+            },
+            1,
+        );
+        f.text(
+            469,
+            315,
+            &format!("{} / {}", self.page + 1, self.pages),
+            MUTED,
+            1,
+        );
+        f.fill(rect(419, 332, 199, 35), BG);
+
+        if let Some(agent) = agents.iter().find(|a| self.is_selected(a)) {
+            let headline = if let Some(parent) = &agent.parent {
+                let parent_name = agents
+                    .iter()
+                    .find(|a| &a.id == parent)
+                    .map_or(parent.as_str(), |a| &a.name);
+                format!("{} > {}", parent_name, agent.name)
+            } else {
+                agent.name.clone()
+            };
+            let (title, more_title) = wrap(&headline, 23);
+            f.text(425, 336, &title, agent.status.color(), 1);
+            let (first, rest) = wrap(&agent.detail, 23);
+            if more_title.is_empty() {
+                f.text(425, 346, &first, INK, 1);
+                f.text(425, 356, &clip(rest, 23), INK, 1);
+            } else {
+                f.text(425, 346, &clip(more_title, 23), agent.status.color(), 1);
+                f.text(425, 356, &clip(&agent.detail, 23), INK, 1);
+            }
+            f.box_fill(SKIN_BUTTON, LINE, BG);
+            #[cfg(windows)]
+            if !_demo {
+                f.box_fill(LINK_BUTTON, LINE, BG);
+                f.text(561, 370, "L Link", MUTED, 1);
+            }
+            f.text(425, 370, &format!("S {} >", agent.skin.label()), PINK, 1);
+        } else {
+            f.text(425, 336, "Select an agent", MUTED, 1);
+            f.text(425, 349, "Click a row or sprite", MUTED, 1);
+        }
+    }
+}
+
+fn priority(status: Status) -> usize {
+    match status {
+        Status::Waiting => 0,
+        Status::Approval => 1,
+        Status::Failed => 2,
+        Status::Working => 3,
+        Status::Interrupted => 4,
+        Status::Idle => 5,
+        Status::Done => 6,
+        Status::Closed => 7,
+    }
+}
+
+fn location(zone: usize, seat: usize) -> Point {
+    let index = seat as i32;
+    match zone {
+        0 => (
+            [138, 157, 176, 224, 243, 262][seat % 6],
+            183 + index / 6 * 69,
+        ),
+        1 => (304 + index % 4 * 24, 146 + index / 4 * 23),
+        2 => (40 + index % 3 * 25, 250 + index / 3 * 23),
+        3 => (304 + index % 4 * 24, 275),
+        4 => (304 + index % 4 * 24, 211 + index / 4 * 21),
+        5 => (304 + index % 4 * 24, 325),
+        6 => (39 + index * 25, 147),
+        _ => (39 + index * 25, 201),
+    }
+}
+
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.into();
+    }
+    let mut result: String = text.chars().take(max.saturating_sub(3)).collect();
+    result.push_str("...");
+    result
+}
+
+fn wrap(text: &str, width: usize) -> (String, &str) {
+    let Some((cut, _)) = text.char_indices().nth(width) else {
+        return (text.into(), "");
+    };
+    let point = text[..cut].rfind(' ').filter(|pos| *pos > 0).unwrap_or(cut);
+    (text[..point].into(), text[point..].trim_start())
+}
+
+fn key_char(key: Key) -> Option<char> {
+    const KEYS: [Key; 26] = [
+        Key::A,
+        Key::B,
+        Key::C,
+        Key::D,
+        Key::E,
+        Key::F,
+        Key::G,
+        Key::H,
+        Key::I,
+        Key::J,
+        Key::K,
+        Key::L,
+        Key::M,
+        Key::N,
+        Key::O,
+        Key::P,
+        Key::Q,
+        Key::R,
+        Key::S,
+        Key::T,
+        Key::U,
+        Key::V,
+        Key::W,
+        Key::X,
+        Key::Y,
+        Key::Z,
+    ];
+    const DIGITS: [Key; 10] = [
+        Key::Key0,
+        Key::Key1,
+        Key::Key2,
+        Key::Key3,
+        Key::Key4,
+        Key::Key5,
+        Key::Key6,
+        Key::Key7,
+        Key::Key8,
+        Key::Key9,
+    ];
+    if let Some(i) = KEYS.iter().position(|k| *k == key) {
+        return Some((b'a' + i as u8) as char);
+    }
+    if let Some(i) = DIGITS.iter().position(|k| *k == key) {
+        return Some((b'0' + i as u8) as char);
+    }
+    match key {
+        Key::Space => Some(' '),
+        Key::Minus => Some('-'),
+        _ => None,
+    }
+}
+
+pub fn desktop(
+    dir: &Path,
+    theme: Theme,
+    demo: Option<u16>,
+    compact: bool,
+    still: bool,
+) -> Result<(), Box<dyn Error>> {
+    let mut window = Window::new(
+        "Agent Atrium",
+        WIDTH,
+        HEIGHT,
+        WindowOptions {
+            scale: if compact { Scale::X1 } else { Scale::X2 },
+            #[cfg(windows)]
+            resize: true,
+            #[cfg(windows)]
+            scale_mode: minifb::ScaleMode::AspectRatioStretch,
+            ..WindowOptions::default()
+        },
+    )?;
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        use std::os::windows::ffi::OsStrExt;
+        let icon = exe.with_file_name("AgentCommons.ico");
+        if icon.is_file() {
+            let path: Vec<u16> = icon
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            window.set_icon(minifb::Icon::Path(path.as_ptr()));
+        }
+    }
+    window.set_target_fps(12);
+    let mut f = Frame::new();
+    let mut view = View::new(theme, still);
+    #[cfg(windows)]
+    let mut fullscreen = crate::fullscreen::Fullscreen::default();
+    #[cfg(windows)]
+    let mut terminals = crate::terminal_window::Terminals::open(dir);
+    #[cfg(windows)]
+    let mut last_click: Option<(String, Instant)> = None;
+    #[cfg(windows)]
+    let mut terminal_message: Option<(String, Instant)> = None;
+    let mut agents = Vec::new();
+    let mut discovered = Discovery::local();
+    let mut previous_mouse = false;
+    let mut read_at = Instant::now();
+    let mut loaded_demo = false;
+    let mut issue = None;
+    let mut last_attention = None;
+    let mut skin_issue = None;
+    #[cfg(windows)]
+    let mut window_issue = None;
+    while window.is_open() {
+        if !loaded_demo && Instant::now() >= read_at {
+            match source(dir, demo, &mut discovered) {
+                Ok(state) => {
+                    agents = state;
+                    loaded_demo = demo.is_some();
+                    issue = None;
+                }
+                Err(error) => issue = Some(format!("State directory: {error}")),
+            }
+            read_at =
+                Instant::now() + Duration::from_millis(if demo.is_some() { 5000 } else { 400 });
+            let attention = agents.iter().filter(|a| a.status.needs_attention()).count();
+            if last_attention != Some(attention) {
+                window.set_title(&if attention == 0 {
+                    "Agent Atrium".into()
+                } else {
+                    format!("Agent Atrium | {attention} need attention")
+                });
+                last_attention = Some(attention);
+            }
+        }
+        let mouse = window.get_mouse_down(MouseButton::Left);
+        if mouse && !previous_mouse {
+            #[cfg(windows)]
+            let cursor = window
+                .get_unscaled_mouse_pos(MouseMode::Discard)
+                .and_then(|point| scene_cursor(point, window.get_size()));
+            #[cfg(not(windows))]
+            let cursor = window
+                .get_mouse_pos(MouseMode::Discard)
+                .map(|(x, y)| (x as i32, y as i32));
+            if let Some((x, y)) = cursor {
+                #[cfg(windows)]
+                if FULLSCREEN_BUTTON.hit(x, y) {
+                    window_issue =
+                        (!fullscreen.toggle(&window)).then_some("Could not change fullscreen mode");
+                    previous_mouse = mouse;
+                    continue;
+                }
+                #[cfg(windows)]
+                if demo.is_none() {
+                    if LINK_BUTTON.hit(x, y) {
+                        if let Some(id) = view.selected.as_deref() {
+                            terminals.begin_link(
+                                agents
+                                    .iter()
+                                    .find(|agent| agent.id == id)
+                                    .and_then(|agent| agent.session.as_deref())
+                                    .unwrap_or(id),
+                            );
+                        }
+                    } else if let Some(id) = view.target_at(x, y) {
+                        let now = Instant::now();
+                        if last_click.as_ref().is_some_and(|(previous, when)| {
+                            previous == id
+                                && now.duration_since(*when) <= Duration::from_millis(500)
+                        }) {
+                            last_click = None;
+                            if let Some(agent) = agents.iter().find(|agent| agent.id == id) {
+                                terminal_message = terminals
+                                    .focus(
+                                        agent.session.as_deref().unwrap_or(id),
+                                        &agent.name,
+                                        &discovered,
+                                    )
+                                    .err()
+                                    .map(|message| (message.into(), now + Duration::from_secs(10)));
+                            }
+                        } else {
+                            last_click = Some((id.into(), now));
+                        }
+                    } else {
+                        last_click = None;
+                    }
+                }
+                if SKIN_BUTTON.hit(x, y) {
+                    view.searching = false;
+                    skin_issue = view
+                        .cycle_skin(&mut agents, dir, demo.is_some())
+                        .err()
+                        .map(|error| format!("Skin: {error}"));
+                } else {
+                    view.click(x, y);
+                }
+            }
+        }
+        previous_mouse = mouse;
+        for key in window.get_keys_pressed(KeyRepeat::No) {
+            #[cfg(windows)]
+            if key == Key::F11 || (key == Key::Escape && fullscreen.active() && !view.searching) {
+                window_issue =
+                    (!fullscreen.toggle(&window)).then_some("Could not change fullscreen mode");
+                continue;
+            }
+            if view.searching {
+                match key {
+                    Key::Escape => {
+                        view.search.clear();
+                        view.searching = false;
+                        view.page = 0;
+                    }
+                    Key::Enter => view.searching = false,
+                    Key::Backspace => {
+                        view.search.pop();
+                        view.page = 0;
+                    }
+                    _ if view.search.len() < 48 => {
+                        if let Some(ch) = key_char(key) {
+                            view.search.push(ch);
+                            view.page = 0;
+                        }
+                    }
+                    _ => {}
+                }
+            } else {
+                match key {
+                    Key::Escape if !view.search.is_empty() => {
+                        view.search.clear();
+                        view.page = 0;
+                    }
+                    Key::Escape => return Ok(()),
+                    Key::Slash => view.searching = true,
+                    Key::T => view.theme = view.theme.toggle(),
+                    #[cfg(windows)]
+                    Key::L if demo.is_none() => {
+                        if let Some(id) = view.selected.as_deref() {
+                            terminals.begin_link(
+                                agents
+                                    .iter()
+                                    .find(|agent| agent.id == id)
+                                    .and_then(|agent| agent.session.as_deref())
+                                    .unwrap_or(id),
+                            );
+                        }
+                    }
+                    Key::S => {
+                        skin_issue = view
+                            .cycle_skin(&mut agents, dir, demo.is_some())
+                            .err()
+                            .map(|error| format!("Skin: {error}"));
+                    }
+                    Key::F => view.cycle_filter(),
+                    Key::M => view.still = !view.still,
+                    Key::PageDown => view.page_by(true),
+                    Key::PageUp => view.page_by(false),
+                    Key::Down => view.select_row(true),
+                    Key::Up => view.select_row(false),
+                    _ => {}
+                }
+            }
+        }
+        #[cfg(windows)]
+        if let Some(message) = terminals.tick().or_else(|| {
+            demo.is_none()
+                .then(|| terminals.observe(&discovered, &agents))
+                .flatten()
+        }) {
+            terminal_message = Some((message, Instant::now() + Duration::from_secs(6)));
+        }
+        let draw_issue = skin_issue.as_deref().or(issue.as_deref());
+        #[cfg(windows)]
+        let draw_issue = window_issue
+            .or_else(|| {
+                terminal_message
+                    .as_ref()
+                    .filter(|(_, until)| Instant::now() < *until)
+                    .map(|(message, _)| message.as_str())
+            })
+            .or(draw_issue);
+        view.draw(&mut f, &agents, demo.is_some(), draw_issue);
+        window.update_with_buffer(&f.pixels, WIDTH, HEIGHT)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_statuses_have_distinct_zones_with_visible_seats() {
+        let mut statuses: Vec<_> = FILTERS.iter().flatten().copied().collect();
+        statuses.sort_by_key(|status| status.zone());
+        assert_eq!(
+            statuses
+                .iter()
+                .map(|status| status.zone())
+                .collect::<Vec<_>>(),
+            (0..Status::COUNT).collect::<Vec<_>>()
+        );
+        for status in statuses {
+            let zone = status.zone();
+            for seat in 0..SEATS[zone] {
+                let (x, y) = location(zone, seat);
+                assert!(ZONES[zone].hit(x, y));
+            }
+        }
+    }
+
+    #[test]
+    fn resized_window_hit_testing_accounts_for_letterboxing() {
+        assert_eq!(
+            scene_cursor((1920.0, 1080.0), (3840, 2160)),
+            Some((320, 200))
+        );
+        assert_eq!(scene_cursor((10.0, 300.0), (1920, 1080)), None);
+        assert_eq!(scene_cursor((400.0, 10.0), (800, 900)), None);
+        assert_eq!(scene_cursor((423.0, 372.0), (640, 400)), Some((423, 372)));
+        assert_eq!(scene_cursor((0.0, 0.0), (0, 0)), None);
+    }
+
+    #[test]
+    fn moving_agents_cross_the_shared_aisle_and_can_change_destination() {
+        let now = Instant::now();
+        let start = location(0, 11);
+        let end = location(1, 3);
+        let motion = Motion::new(start, end, now);
+        assert_eq!(motion.route[2], (CENTER_AISLE, CROSS_AISLE));
+        assert_eq!(motion.route[3], (286, CROSS_AISLE));
+        assert_eq!(motion.point(now).0, start);
+
+        let during = now + Duration::from_millis(500);
+        let current = motion.point(during).0;
+        let rest = location(2, 0);
+        let redirect = Motion::new(current, rest, during);
+        assert_eq!(redirect.point(during).0, current);
+        assert_eq!(
+            redirect.point(during + Duration::from_secs(4)),
+            (rest, 0, false)
+        );
+    }
+
+    #[test]
+    fn crowded_room_keeps_all_agents_in_roster_and_reveals_selected_sprite() {
+        let mut agents = model::demo(50);
+        for agent in &mut agents {
+            agent.status = Status::Waiting;
+        }
+        let mut f = Frame::new();
+        let mut view = View::new(Theme::Dojo, true);
+        view.selected = Some(agents[49].id.clone());
+        view.draw(&mut f, &agents, true, None);
+        assert_eq!(view.pages, 7);
+        assert_eq!(view.hit_sprites.len(), SEATS[Status::Waiting.zone()]);
+        assert!(view.hit_sprites.iter().any(|(_, id)| id == &agents[49].id));
+        let mut rows = Vec::new();
+        for page in 0..view.pages {
+            view.page = page;
+            view.draw(&mut f, &agents, true, None);
+            rows.extend(view.rows.clone());
+        }
+        rows.sort();
+        rows.dedup();
+        assert_eq!(rows.len(), 50);
+    }
+
+    #[test]
+    fn needs_attention_is_first_and_search_applies() {
+        let agents = model::demo(50);
+        let mut view = View::new(Theme::Office, true);
+        let mut f = Frame::new();
+        view.draw(&mut f, &agents, true, None);
+        assert!(view
+            .rows
+            .iter()
+            .all(|id| agents.iter().find(|a| &a.id == id).unwrap().status == Status::Waiting));
+        view.search = "aki".into();
+        view.draw(&mut f, &agents, true, None);
+        assert_eq!(view.rows.len(), 4);
+    }
+}

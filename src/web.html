@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Atrium</title>
+<style>
+  :root { color-scheme: dark; font: 15px ui-monospace, monospace; background:#171822; color:#f6ecdf; }
+  * { box-sizing:border-box; }
+  body { max-width:1050px; margin:0 auto; padding:clamp(16px,4vw,42px); }
+  header,.toolbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
+  h1 { margin:0; color:#f4b9ca; font-size:clamp(24px,4vw,34px); }
+  h2 { margin:.5rem 0; font-size:1rem; }
+  header { margin-bottom:1rem; }
+  button,input,select { background:#232533; border:1px solid #555769; color:#f6ecdf; border-radius:3px; padding:.55rem; font:inherit; }
+  label { color:#c5bed1; }
+  img { image-rendering:pixelated; width:100%; display:block; }
+  .scene { aspect-ratio:390 / 305; width:min(100%, 780px); margin:0 auto 1rem; overflow:hidden; border:1px solid #393b4c; }
+  .scene img { width:164.103%; max-width:none; transform:translate(-2.188%,-17.25%); }
+  p { color:#bdb8ce; }
+  ul { padding:0; list-style:none; display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:8px; }
+  li { background:#232533; border:1px solid #393b4c; padding:10px; overflow-wrap:anywhere; }
+  li p { margin:6px 0 0; }
+  .status { display:block; margin-bottom:4px; }
+  .waiting { color:#ffcb83; } .working { color:#8fdbc2; } .idle { color:#a4b6ea; }
+  .done { color:#f0a9c0; } .failed { color:#ff9a90; } .approval { color:#f3dc80; } .interrupted { color:#d4b2ea; } .closed { color:#a8aaa8; }
+</style>
+<header>
+  <h1>Agent Atrium</h1>
+  <label>Theme <select id="theme"><option value="dojo">Sakura Dojo</option><option value="office">Corner Office</option><option value="woodland">Woodland</option><option value="reef">Axolotl Lagoon</option><option value="aviary">Canopy Aviary</option></select></label>
+</header>
+<main>
+  <div class="scene"><img id="room" alt="Pixel-art landscape with shared status areas. The complete agent roster is below."></div>
+  <div class="toolbar">
+    <h2 id="summary" aria-live="polite">Agent roster</h2>
+    <label>Search <input id="search" type="search"></label>
+    <label>Status <select id="status"><option value="">All</option><option value="waiting">Input</option><option>approval</option><option>working</option><option>idle</option><option>done</option><option>failed</option><option>interrupted</option><option>closed</option></select></label>
+  </div>
+  <p id="message" role="status"></p>
+  <ul id="agents"></ul>
+</main>
+<script>
+  const room = document.querySelector('#room');
+  const roster = document.querySelector('#agents');
+  const search = document.querySelector('#search');
+  const status = document.querySelector('#status');
+  const theme = document.querySelector('#theme');
+  const summary = document.querySelector('#summary');
+  const message = document.querySelector('#message');
+  const states = ['waiting', 'approval', 'failed', 'working', 'interrupted', 'idle', 'done', 'closed'];
+  let agents = [];
+  let previous;
+  function refreshRoom() { room.src = '/room.png?theme=' + theme.value + '&v=' + Date.now(); }
+  function render() {
+    const waiting = agents.filter(agent => ['waiting', 'approval'].includes(agent.status)).length;
+    const failed = agents.filter(agent => agent.status === 'failed').length;
+    summary.textContent = agents.length + ' agents / ' + waiting + ' waiting / ' + failed + ' failed';
+    const query = search.value.toLowerCase();
+    const entries = agents.filter(a => (!status.value || a.status === status.value)
+      && (a.name.toLowerCase().includes(query) || a.id.toLowerCase().includes(query)));
+    roster.replaceChildren(...entries.map(agent => {
+      const item = document.createElement('li');
+      const state = document.createElement('span');
+      state.className = 'status ' + agent.status;
+      state.textContent = agent.status;
+      const name = document.createElement('strong');
+      const parent = agents.find(candidate => candidate.id === agent.parent);
+      name.textContent = parent ? parent.name + ' › ' + agent.name : agent.name;
+      const detail = document.createElement('p');
+      detail.textContent = agent.skin === 'original' ? agent.detail : agent.skin + ' skin · ' + agent.detail;
+      item.append(state, name, detail);
+      return item;
+    }));
+    message.textContent = entries.length ? '' : agents.length ? 'No matching agents.' : 'No agents yet.';
+  }
+  async function poll() {
+    try {
+      const response = await fetch('/agents.json');
+      if (!response.ok) throw new Error('State unavailable');
+      const next = await response.text();
+      if (next !== previous) {
+        agents = JSON.parse(next).sort((a,b) => states.indexOf(a.status) - states.indexOf(b.status) || b.updated - a.updated);
+        previous = next;
+        render();
+        refreshRoom();
+      }
+    } catch {
+      previous = undefined;
+      message.textContent = 'Could not refresh the roster. Retrying…';
+    } finally {
+      setTimeout(poll, 1000);
+    }
+  }
+  search.addEventListener('input', render);
+  status.addEventListener('change', render);
+  theme.addEventListener('change', refreshRoom);
+  poll();
+</script>
+</html>

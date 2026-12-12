@@ -1,0 +1,59 @@
+name: Agent Atrium build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev xvfb xauth
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - if: runner.os == 'Linux'
+        run: |
+          target/release/agent-commons snapshot dojo.png --demo 50
+          target/release/agent-commons snapshot office.png --theme office --demo 50
+          xvfb-run -a bash -e -c '
+            target/release/agent-commons open --demo 50 --compact &
+            app=$!
+            trap "kill $app 2>/dev/null || true" EXIT
+            sleep 3
+            kill -0 "$app"
+            printf "Native process RSS (KiB): "; ps -o rss= -p "$app"
+          '
+          target/release/agent-commons serve --port 8765 --demo 50 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --retry 5 --retry-connrefused --fail http://127.0.0.1:8765/agents.json |
+            python3 -c 'import json, sys; assert len(json.load(sys.stdin)) == 50'
+          curl --fail http://127.0.0.1:8765/room.png?theme=office --output web.png
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-commons-scenes
+          path: |
+            dojo.png
+            office.png
+            web.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-commons-${{ matrix.runner }}
+          path: |
+            target/release/agent-commons
+            target/release/agent-commons.exe
+          if-no-files-found: error
