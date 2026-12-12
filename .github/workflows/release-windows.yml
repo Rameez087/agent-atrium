@@ -22,14 +22,16 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $version = (Get-Content Cargo.toml | Select-String '^version = "([0-9.]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           $root = (Get-Location).Path
-          $dist = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/agent-commons-dist"
-          $notices = "$env:RUNNER_TEMP/agent-commons-notices"
+          $dist = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP "agent-commons-dist")
+          $notices = Join-Path $env:RUNNER_TEMP "agent-commons-notices"
           $asset = "Agent-Atrium-${version}-Windows-x64-Setup.exe"
           cargo test --locked --target x86_64-pc-windows-msvc
           cargo build --release --locked --target x86_64-pc-windows-msvc
           python packaging/windows/notices.py x86_64-pc-windows-msvc $notices
-          $icon = "$env:RUNNER_TEMP/AgentCommons.ico"
+          $icon = Join-Path $env:RUNNER_TEMP "AgentCommons.ico"
           python packaging/windows/icon.py $icon
+          $icon = (Get-Item -LiteralPath $icon).FullName
+          $notices = (Get-Item -LiteralPath $notices).FullName
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path $nsis)) { choco install nsis --yes --no-progress }
           & $nsis "/DVERSION=$version" "/DOUTPUT=$($dist.FullName)\$asset" "/DBIN_DIR=$root\target\x86_64-pc-windows-msvc\release" "/DLICENSE_FILE=$root\LICENSE" "/DNOTICES=$notices" "/DICON=$icon" "$root\packaging\windows\AgentCommons.nsi"
