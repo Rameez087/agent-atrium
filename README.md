@@ -23,19 +23,15 @@ The separate command-line executable is available as `%LOCALAPPDATA%\Programs\Ag
 
 Setup is currently unsigned. Windows SmartScreen may warn about unfamiliar downloads. Published builds include a SHA-256 checksum alongside the installer.
 
-## Themes
+## Rooms and ambience
 
-Press **T** or click the theme name to cycle through Sakura Dojo, Corner Office, Woodland, Axolotl Lagoon, and Canopy Aviary. The three habitats use woodland animals, aquatic creatures and birds. The themes share the same agent roster and connected routes.
+Press **T** or click the room name to open the ten-room gallery beside the agent roster. Use the arrow keys to move, **Enter** to select, and **Esc** to close the gallery. All rooms share the same status areas and agent roster, with a different environment, cast, and soundscape.
 
-## 50-agent preview
+![All ten Agent Atrium rooms](screenshots/rooms.png)
 
-| Sakura Dojo | Corner Office |
-| --- | --- |
-| ![Sakura Dojo with 50 demo agents](screenshots/sakura-dojo.png) | ![Corner Office with 50 demo agents](screenshots/corner-office.png) |
+Sound starts off. Click **Ambience** or press **V** to toggle it. Use **[** and **]** to adjust the level. Windows plays the loops natively. The Linux and macOS desktop builds use FFplay when installed. The local browser dashboard has its own sound toggle and volume slider.
 
-| Woodland | Axolotl Lagoon | Canopy Aviary |
-| --- | --- | --- |
-| ![Woodland habitat](screenshots/woodland.png) | ![Axolotl Lagoon habitat](screenshots/reef.png) | ![Canopy Aviary habitat](screenshots/aviary.png) |
+See the [room research and art direction](tasks/room-research.md) for the settings, inspiration, and review criteria.
 
 ## Run the 50-agent demo
 
@@ -46,7 +42,7 @@ cargo install --path . --locked
 agent-commons open --demo 50
 ```
 
-Switch themes with **T**, search with **/**, cycle status filters with **F**, and move through the roster with **Page Up** and **Page Down**. Click a sprite or a row to inspect it. **M** pauses walking. Start with `open --compact` for a 640×400 window or `open --still` for reduced motion.
+Browse rooms with **T**, search with **/**, cycle status filters with **F**, and move through the roster with **Page Up** and **Page Down**. Click a sprite or a row to inspect it. **M** pauses walking and scenery motion. Start with `open --compact` for a 640×400 window or `open --still` for reduced motion.
 
 ## Fullscreen and terminal windows on Windows
 
@@ -72,7 +68,7 @@ Click an agent or its roster row. Press **S** or click **Skin** at the bottom of
 
 ![Agent skins in Axolotl Lagoon](screenshots/agent-skins.png)
 
-Each skin has a high-contrast shape beside the sprite and its roster row. Cycle back to **Original** to reset a skin. The live dashboard remembers each session’s look after a restart, a chat rename, or a theme switch. The demo starts with a mix of skins and keeps any edits for that demo run. The browser dashboard displays the current skins.
+Each skin adds a high-contrast color beneath the sprite and a distinct shape in its roster row. Cycle back to **Original** to reset a skin. The live dashboard remembers each session’s look after a restart, a chat rename, or a theme switch. The demo starts with a mix of skins and keeps any edits for that demo run. The browser dashboard displays the current skins.
 
 ## Discover Claude Code sessions already open
 

@@ -9,6 +9,9 @@
   body { max-width:1050px; margin:0 auto; padding:clamp(16px,4vw,42px); }
   header,.toolbar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
   h1 { margin:0; color:#f4b9ca; font-size:clamp(24px,4vw,34px); }
+  :focus-visible { outline: 2px solid #f7dcb5; outline-offset:3px; }
+  .room-controls { display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; }
+  .volume { width:110px; vertical-align:middle; }
   h2 { margin:.5rem 0; font-size:1rem; }
   header { margin-bottom:1rem; }
   button,input,select { background:#232533; border:1px solid #555769; color:#f6ecdf; border-radius:3px; padding:.55rem; font:inherit; }
@@ -17,7 +20,7 @@
   .scene { aspect-ratio:390 / 305; width:min(100%, 780px); margin:0 auto 1rem; overflow:hidden; border:1px solid #393b4c; }
   .scene img { width:164.103%; max-width:none; transform:translate(-2.188%,-17.25%); }
   p { color:#bdb8ce; }
-  ul { padding:0; list-style:none; display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:8px; }
+  ul { padding:0; list-style:none; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:8px; }
   li { background:#232533; border:1px solid #393b4c; padding:10px; overflow-wrap:anywhere; }
   li p { margin:6px 0 0; }
   .status { display:block; margin-bottom:4px; }
@@ -26,9 +29,15 @@
 </style>
 <header>
   <h1>Agent Atrium</h1>
-  <label>Theme <select id="theme"><option value="dojo">Sakura Dojo</option><option value="office">Corner Office</option><option value="woodland">Woodland</option><option value="reef">Axolotl Lagoon</option><option value="aviary">Canopy Aviary</option></select></label>
+  <div class="room-controls">
+    <label>Room <select id="theme"><option value="dojo">Sakura Dojo</option></select></label>
+    <button type="button" id="ambience" aria-pressed="false">Ambience off</button>
+    <label>Volume <input class="volume" id="volume" type="range" min="0" max="100" value="35"></label>
+  </div>
 </header>
 <main>
+  <audio id="track" preload="none" loop></audio>
+  <p id="audio-message" role="status" hidden></p>
   <div class="scene"><img id="room" alt="Pixel-art landscape with shared status areas. The complete agent roster is below."></div>
   <div class="toolbar">
     <h2 id="summary" aria-live="polite">Agent roster</h2>
@@ -44,6 +53,45 @@
   const search = document.querySelector('#search');
   const status = document.querySelector('#status');
   const theme = document.querySelector('#theme');
+  const track = document.querySelector('#track');
+  const ambience = document.querySelector('#ambience');
+  const volume = document.querySelector('#volume');
+  const audioMessage = document.querySelector('#audio-message');
+  let playing = false;
+  let playbackRequest = 0;
+  function setSound(enabled) {
+    const request = ++playbackRequest;
+    playing = enabled;
+    ambience.setAttribute('aria-pressed', String(enabled));
+    ambience.textContent = enabled ? 'Ambience on' : 'Ambience off';
+    audioMessage.hidden = true;
+    if (!enabled) { track.pause(); return; }
+    const src = '/ambience.wav?theme=' + encodeURIComponent(theme.value);
+    if (track.getAttribute('src') !== src) track.src = src;
+    track.volume = Number(volume.value) / 100;
+    track.play().catch(() => {
+      if (playbackRequest !== request) return;
+      setSound(false);
+      audioMessage.textContent = 'Ambience could not start on this device.';
+      audioMessage.hidden = false;
+    });
+  }
+  ambience.addEventListener('click', () => setSound(!playing));
+  volume.addEventListener('input', () => { track.volume = Number(volume.value) / 100; });
+  async function loadRooms() {
+    try {
+      const response = await fetch('/themes.json');
+      if (!response.ok) return;
+      const choices = await response.json();
+      const selected = theme.value;
+      theme.replaceChildren(...choices.map(room => {
+        const option = new Option(room.name, room.id);
+        option.title = room.sound;
+        return option;
+      }));
+      theme.value = selected;
+    } catch { /* Keep the built-in room if the catalog is unavailable. */ }
+  }
   const summary = document.querySelector('#summary');
   const message = document.querySelector('#message');
   const states = ['waiting', 'approval', 'failed', 'working', 'interrupted', 'idle', 'done', 'closed'];
@@ -53,7 +101,8 @@
   function render() {
     const waiting = agents.filter(agent => ['waiting', 'approval'].includes(agent.status)).length;
     const failed = agents.filter(agent => agent.status === 'failed').length;
-    summary.textContent = agents.length + ' agents / ' + waiting + ' waiting / ' + failed + ' failed';
+    const headline = agents.length + ' agents / ' + waiting + ' waiting / ' + failed + ' failed';
+    if (summary.textContent !== headline) summary.textContent = headline;
     const query = search.value.toLowerCase();
     const entries = agents.filter(a => (!status.value || a.status === status.value)
       && (a.name.toLowerCase().includes(query) || a.id.toLowerCase().includes(query)));
@@ -92,7 +141,8 @@
   }
   search.addEventListener('input', render);
   status.addEventListener('change', render);
-  theme.addEventListener('change', refreshRoom);
+  theme.addEventListener('change', () => { refreshRoom(); if (playing) setSound(true); });
+  loadRooms();
   poll();
 </script>
 </html>

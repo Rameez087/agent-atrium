@@ -18,80 +18,77 @@ pub enum Theme {
     Woodland,
     Reef,
     Aviary,
+    Hearth,
+    Rain,
+    Orbit,
+    Forge,
+    Snow,
 }
 
 impl Theme {
+    pub const ALL: [Self; 10] = [
+        Self::Dojo,
+        Self::Office,
+        Self::Woodland,
+        Self::Reef,
+        Self::Aviary,
+        Self::Hearth,
+        Self::Rain,
+        Self::Orbit,
+        Self::Forge,
+        Self::Snow,
+    ];
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|&room| room == self).unwrap()
+    }
+
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Dojo => "Sakura Dojo",
-            Self::Office => "Corner Office",
-            Self::Woodland => "Woodland",
-            Self::Reef => "Axolotl Lagoon",
-            Self::Aviary => "Canopy Aviary",
-        }
+        [
+            "Sakura Dojo",
+            "Corner Office",
+            "Woodland",
+            "Axolotl Lagoon",
+            "Canopy Aviary",
+            "Hearth Library",
+            "Rain Cafe",
+            "Orbital Lab",
+            "Desert Forge",
+            "Snow Station",
+        ][self.index()]
     }
+
+    pub fn sound(self) -> &'static str {
+        [
+            "Wind chimes",
+            "Fan & keys",
+            "Birds & leaves",
+            "Water bubbles",
+            "Wind & birds",
+            "Fire crackle",
+            "Rain on glass",
+            "Cabin hum",
+            "Bellows & iron",
+            "Snow & wind",
+        ][self.index()]
+    }
+
     pub fn zones(self) -> [&'static str; Status::COUNT] {
-        match self {
-            Self::Dojo => [
-                "Study Desks",
-                "Tea: Input",
-                "Idle",
-                "Done",
-                "Approval",
-                "Failed",
-                "Stopped",
-                "Closed",
-            ],
-            Self::Office => [
-                "Work Desks",
-                "Cafe Input",
-                "Idle",
-                "Done",
-                "Approval",
-                "Failed",
-                "Stopped",
-                "Closed",
-            ],
-            Self::Woodland => [
-                "Log Circle",
-                "Input",
-                "Idle",
-                "Done",
-                "Approval",
-                "Failed",
-                "Stopped",
-                "Closed",
-            ],
-            Self::Reef => [
-                "Rock Shelves",
-                "Input",
-                "Idle",
-                "Done",
-                "Approval",
-                "Failed",
-                "Stopped",
-                "Closed",
-            ],
-            Self::Aviary => [
-                "Main Perches",
-                "Input",
-                "Idle",
-                "Done",
-                "Approval",
-                "Failed",
-                "Stopped",
-                "Closed",
-            ],
-        }
-    }
-    pub fn toggle(self) -> Self {
-        match self {
-            Self::Dojo => Self::Office,
-            Self::Office => Self::Woodland,
-            Self::Woodland => Self::Reef,
-            Self::Reef => Self::Aviary,
-            Self::Aviary => Self::Dojo,
-        }
+        let (work, input) = [
+            ("Study Desks", "Tea: Input"),
+            ("Work Desks", "Cafe Input"),
+            ("Log Circle", "Input"),
+            ("Rock Shelves", "Input"),
+            ("Main Perches", "Input"),
+            ("Reading", "Tea: Input"),
+            ("Booths", "Cafe Input"),
+            ("Lab Benches", "Input"),
+            ("Workbenches", "Input"),
+            ("Field Desks", "Input"),
+        ][self.index()];
+        [
+            work, input, "Idle", "Done", "Approval", "Failed", "Stopped", "Closed",
+        ]
     }
 }
 
@@ -106,6 +103,12 @@ pub const fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
     Rect { x, y, w, h }
 }
 impl Rect {
+    pub fn overlaps(self, other: Self) -> bool {
+        self.x < other.x + other.w
+            && other.x < self.x + self.w
+            && self.y < other.y + other.h
+            && other.y < self.y + self.h
+    }
     pub fn hit(self, x: i32, y: i32) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
     }
@@ -233,6 +236,10 @@ fn lantern(f: &mut Frame, x: i32, y: i32) {
 }
 
 pub fn room_background(f: &mut Frame, theme: Theme) {
+    if theme.index() >= 5 {
+        crate::rooms::draw(f, theme);
+        return;
+    }
     if !matches!(theme, Theme::Dojo | Theme::Office) {
         crate::habitat::landscape(f, theme);
         return;
@@ -457,21 +464,29 @@ pub fn sprite(
             f.fill(rect(x, y + 2, 1, 4), 0x4b4b65);
         }
     } else {
-        crate::habitat::creature(f, theme, x, y, seed, step, seated);
+        if theme.index() >= 5 {
+            crate::rooms::avatar(f, theme, x, y, seed, step, seated);
+        } else {
+            crate::habitat::creature(f, theme, x, y, seed, step, seated);
+        }
     }
     skin.draw(f, x, y);
     skin.backdrop(f, x, y);
-    skin.marker(f, x - 11, y + 3, 1);
     if status.needs_attention() || status == Status::Done {
         let c = status.color();
-        f.box_fill(rect(x + 7, y - 14, 11, 10), dark, c);
-        if status == Status::Done {
-            f.fill(rect(x + 9, y - 9, 2, 2), dark);
-            f.fill(rect(x + 11, y - 8, 2, 2), dark);
-            f.fill(rect(x + 13, y - 11, 2, 4), dark);
-        } else {
-            f.fill(rect(x + 12, y - 12, 1, 4), dark);
-            f.fill(rect(x + 12, y - 7, 1, 1), dark);
+        f.box_fill(rect(x + 2, y - 15, 9, 8), dark, c);
+        let symbol = match status {
+            Status::Waiting => ["###", "..#", ".#.", "...", ".#."],
+            Status::Approval => [".#.", "#.#", "###", "###", ".#."],
+            Status::Done => ["..#", "..#", "#.#", ".#.", "..."],
+            _ => [".#.", ".#.", ".#.", "...", ".#."],
+        };
+        for (row, pixels) in symbol.into_iter().enumerate() {
+            for (column, pixel) in pixels.bytes().enumerate() {
+                if pixel == b'#' {
+                    f.fill(rect(x + 5 + column as i32, y - 14 + row as i32, 1, 1), dark);
+                }
+            }
         }
     }
 }

@@ -1,4 +1,5 @@
 mod art;
+mod atmosphere;
 #[cfg(any(windows, test))]
 mod auto_link;
 mod board;
@@ -11,6 +12,8 @@ mod fullscreen;
 mod habitat;
 mod integration;
 mod model;
+mod room_picker;
+mod rooms;
 mod skins;
 #[cfg(any(windows, test))]
 mod tab_title;

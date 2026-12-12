@@ -1,7 +1,9 @@
 use crate::{
     art::{Frame, Theme},
+    atmosphere,
     board::{self, View},
     discovery::Discovery,
+    rooms::parse_theme,
 };
 use std::{
     error::Error,
@@ -93,6 +95,30 @@ fn request(
             "text/html; charset=utf-8",
             include_bytes!("web.html"),
         ),
+        "/themes.json" => {
+            use clap::ValueEnum;
+            let catalog: Vec<_> = Theme::ALL
+                .into_iter()
+                .map(|room| {
+                    serde_json::json!({
+                        "id": room.to_possible_value().map(|value| value.get_name().to_owned()),
+                        "name": room.label(),
+                        "sound": room.sound(),
+                    })
+                })
+                .collect();
+            let json = serde_json::to_vec(&catalog).map_err(io::Error::other)?;
+            reply(stream, "200 OK", "application/json", &json)
+        }
+        "/ambience.wav" => match parse_theme(query) {
+            Some(theme) => reply(
+                stream,
+                "200 OK",
+                "audio/wav",
+                &atmosphere::wave(theme, 0.75),
+            ),
+            None => reply(stream, "404 Not Found", "text/plain", b"Room not found"),
+        },
         "/agents.json" | "/room.png" => {
             let agents = match board::source(dir, demo, discovered) {
                 Ok(agents) => agents,
@@ -109,11 +135,7 @@ fn request(
                 let json = serde_json::to_vec(&agents).map_err(io::Error::other)?;
                 return reply(stream, "200 OK", "application/json", &json);
             }
-            let theme = query
-                .split('&')
-                .find_map(|part| part.strip_prefix("theme="))
-                .and_then(|value| <Theme as clap::ValueEnum>::from_str(value, false).ok())
-                .unwrap_or(Theme::Dojo);
+            let theme = parse_theme(query).unwrap_or(Theme::Dojo);
             let mut png = Vec::new();
             View::new(theme, true).draw(frame, &agents, demo.is_some(), None);
             frame.png(&mut png).map_err(io::Error::other)?;

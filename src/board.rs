@@ -1,7 +1,9 @@
 use crate::{
     art::{self, rect, Frame, Theme, BG, HEIGHT, INK, LINE, MUTED, PANEL, PINK, WIDTH, ZONES},
+    atmosphere::Playback,
     discovery::Discovery,
     model::{self, Agent, Status},
+    room_picker::{self, Picker},
     skins,
 };
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Scale, Window, WindowOptions};
@@ -14,7 +16,9 @@ use std::{
 };
 
 const PAGE: usize = 8;
-const SEATS: [usize; Status::COUNT] = [12, 8, 12, 4, 8, 4, 3, 3];
+const ROOMS: art::Rect = rect(461, 16, 163, 36);
+const AMBIENCE: art::Rect = rect(264, 16, 78, 36);
+const SEATS: [usize; Status::COUNT] = [12, 4, 9, 4, 4, 4, 3, 3];
 #[cfg(windows)]
 const FULLSCREEN_BUTTON: art::Rect = rect(346, 16, 109, 36);
 #[cfg(windows)]
@@ -71,7 +75,6 @@ fn scene_cursor(point: (f32, f32), window: (usize, usize)) -> Option<(i32, i32)>
 type Point = (i32, i32);
 const CENTER_AISLE: i32 = 202;
 const CROSS_AISLE: i32 = 213;
-const ENTRY: Point = (CENTER_AISLE, 333);
 
 #[derive(Clone, Copy)]
 struct Motion {
@@ -151,6 +154,10 @@ pub struct View {
     rows: Vec<String>,
     pages: usize,
     started: Instant,
+    picker: Picker,
+    volume: u8,
+    last_volume: u8,
+    scenery: Option<(Theme, Frame)>,
 }
 
 impl View {
@@ -168,6 +175,10 @@ impl View {
             rows: Vec::new(),
             pages: 1,
             started: Instant::now(),
+            picker: Picker::default(),
+            volume: 0,
+            last_volume: 1,
+            scenery: None,
         }
     }
 
@@ -233,8 +244,16 @@ impl View {
     }
 
     fn click(&mut self, x: i32, y: i32) {
-        if rect(461, 16, 163, 36).hit(x, y) {
-            self.theme = self.theme.toggle();
+        if ROOMS.hit(x, y) {
+            self.picker.toggle(self.theme);
+        } else if AMBIENCE.hit(x, y) {
+            self.toggle_sound();
+        } else if self.picker.cursor.is_some() && rect(14, 69, 390, 305).hit(x, y) {
+            if let Some(index) = room_picker::hit(x, y) {
+                self.picker.cursor = Some(index);
+                self.select_room();
+            }
+            return;
         } else if rect(515, 123, 101, 20).hit(x, y) {
             self.cycle_filter();
         } else if rect(419, 148, 199, 21).hit(x, y) {
@@ -248,6 +267,59 @@ impl View {
             self.selected = Some(id.to_owned());
         }
         self.searching = false;
+    }
+
+    fn toggle_sound(&mut self) {
+        self.volume = if self.volume == 0 {
+            self.last_volume
+        } else {
+            0
+        };
+    }
+
+    fn change_volume(&mut self, up: bool) {
+        self.volume = if up {
+            (self.volume + 1).min(3)
+        } else {
+            self.volume.saturating_sub(1)
+        };
+        if self.volume > 0 {
+            self.last_volume = self.volume;
+        }
+    }
+
+    fn select_room(&mut self) {
+        if let Some(theme) = self.picker.commit() {
+            self.theme = theme;
+        }
+    }
+
+    fn draw_room(&mut self, frame: &mut Frame, agents: &[Agent]) {
+        if self.picker.cursor.is_some() {
+            self.hit_sprites.clear();
+            self.picker.draw(frame, self.theme);
+            return;
+        }
+        let (theme, room) = self.scenery.get_or_insert_with(|| {
+            let mut room = Frame::new();
+            art::room_background(&mut room, self.theme);
+            crate::rooms::landmarks(&mut room, self.theme);
+            (self.theme, room)
+        });
+        if *theme != self.theme {
+            art::room_background(room, self.theme);
+            crate::rooms::landmarks(room, self.theme);
+            *theme = self.theme;
+        }
+        for y in 69..374 {
+            let start = y * WIDTH + 14;
+            frame.pixels[start..start + 390].copy_from_slice(&room.pixels[start..start + 390]);
+        }
+        if !self.still {
+            crate::rooms::air(frame, self.theme, self.started.elapsed().as_millis());
+        }
+        self.draw_agents(frame, agents);
+        frame.text(25, 354, "Select an agent to see what it needs", MUTED, 1);
     }
 
     pub fn draw(&mut self, f: &mut Frame, agents: &[Agent], demo: bool, error: Option<&str>) {
@@ -270,9 +342,18 @@ impl View {
             MUTED,
             1,
         );
-        f.box_fill(rect(461, 16, 163, 36), LINE, PANEL);
+        f.box_fill(ROOMS, LINE, PANEL);
+        f.box_fill(AMBIENCE, LINE, PANEL);
+        f.text(271, 23, "Ambience", INK, 1);
+        f.text(
+            271,
+            37,
+            ["V Off", "V Low", "V Mid", "V High"][self.volume as usize],
+            MUTED,
+            1,
+        );
         f.text(472, 23, self.theme.label(), PINK, 1);
-        f.text(472, 37, "T  Change theme", MUTED, 1);
+        f.text(472, 37, "T  Browse rooms", MUTED, 1);
         #[cfg(windows)]
         {
             f.box_fill(FULLSCREEN_BUTTON, LINE, PANEL);
@@ -280,9 +361,7 @@ impl View {
             f.text(353, 37, "F11  Toggle", MUTED, 1);
         }
 
-        art::room_background(f, self.theme);
-        self.draw_agents(f, agents);
-        f.text(25, 354, "Select an agent to see what it needs", MUTED, 1);
+        self.draw_room(f, agents);
         self.draw_roster(f, agents, demo);
         if let Some(message) = error {
             f.text(15, 385, &clip(message, 75), Status::Failed.color(), 1);
@@ -292,7 +371,7 @@ impl View {
             f.text(
                 15,
                 385,
-                "T Theme   S Skin   / Search   F Filter   M Motion   PgUp/PgDn",
+                "T Rooms   V Sound   S Skin   / Search   F Filter   M Motion   PgUp/PgDn",
                 MUTED,
                 1,
             );
@@ -326,7 +405,14 @@ impl View {
             {
                 f.fill(rect(r.x, r.y + 14, r.w, 2), status.color());
             }
-            f.text(r.x + 2, r.y + 4, self.theme.zones()[zone], INK, 1);
+            let label_budget = ((r.w - 7) / 8) as usize - total.len();
+            f.text(
+                r.x + 2,
+                r.y + 4,
+                &clip(self.theme.zones()[zone], label_budget),
+                INK,
+                1,
+            );
             f.text(
                 r.x + r.w - 2 - total.len() as i32 * 8,
                 r.y + 4,
@@ -334,19 +420,13 @@ impl View {
                 INK,
                 1,
             );
-            if count > seats {
-                let label = format!("+{} more", count - seats);
-                let width = label.len() as i32 * 8 + 4;
-                f.fill(rect(r.x + r.w - width, r.y + r.h - 9, width, 9), 0x332e38);
-                f.text(r.x + r.w - width + 2, r.y + r.h - 8, &label, PINK, 1);
-            }
             for (seat, agent) in visible.into_iter().enumerate() {
                 let end = location(zone, seat);
                 let motion = match old_motions.get(&agent.id) {
                     _ if self.still => Motion::new(end, end, now),
                     Some(old) if old.end() == end => *old,
                     Some(old) => Motion::new(old.point(now).0, end, now),
-                    None => Motion::new(ENTRY, end, now),
+                    None => Motion::new(end, end, now),
                 };
                 self.motions.insert(agent.id.clone(), motion);
                 let ((x, y), step, moving) = if self.still {
@@ -360,11 +440,24 @@ impl View {
                 } else {
                     0
                 };
-                display.push((x + shift, y, step, agent, zone == 0 && !moving));
+                display.push((x + shift, y, step, agent, moving));
             }
         }
-        display.sort_by_key(|&(_, y, _, agent, _)| (self.is_selected(agent), y));
-        for (x, y, step, agent, seated) in display {
+        // Keep status labels and settled sprites readable during crossing animations.
+        display.sort_by_key(|&(_, y, _, agent, moving)| (moving, !self.is_selected(agent), y));
+        for (x, y, step, agent, moving) in display {
+            let bounds = sprite_bounds(x, y);
+            if moving
+                && (ZONES
+                    .iter()
+                    .any(|area| rect(area.x, area.y, area.w, 16).overlaps(bounds))
+                    || self
+                        .hit_sprites
+                        .iter()
+                        .any(|(other, _)| other.overlaps(bounds)))
+            {
+                continue;
+            }
             let seed = agent.id.bytes().fold(0_usize, |hash, b| {
                 hash.wrapping_mul(31).wrapping_add(b as usize)
             });
@@ -377,11 +470,10 @@ impl View {
                 agent.status,
                 self.is_selected(agent),
                 step,
-                seated,
+                !moving && agent.status == Status::Working,
                 agent.skin,
             );
-            self.hit_sprites
-                .push((rect(x - 8, y - 13, 19, 25), agent.id.clone()));
+            self.hit_sprites.push((bounds, agent.id.clone()));
         }
         if !self.still && self.theme == Theme::Dojo {
             let tick = self.started.elapsed().as_millis() as i32 / 150;
@@ -580,18 +672,22 @@ fn priority(status: Status) -> usize {
     }
 }
 
+fn sprite_bounds(x: i32, y: i32) -> art::Rect {
+    rect(x - 10, y - 15, 21, 28)
+}
+
 fn location(zone: usize, seat: usize) -> Point {
     let index = seat as i32;
     match zone {
         0 => (
-            [138, 157, 176, 224, 243, 262][seat % 6],
+            [137, 158, 179, 223, 244, 265][seat % 6],
             183 + index / 6 * 69,
         ),
-        1 => (304 + index % 4 * 24, 146 + index / 4 * 23),
-        2 => (40 + index % 3 * 25, 250 + index / 3 * 23),
-        3 => (304 + index % 4 * 24, 275),
-        4 => (304 + index % 4 * 24, 211 + index / 4 * 21),
-        5 => (304 + index % 4 * 24, 325),
+        1 => (304 + index % 4 * 24, 148),
+        2 => (40 + index % 3 * 25, 255 + index / 3 * 31),
+        3 => (304 + index % 4 * 24, 277),
+        4 => (304 + index % 4 * 24, 214),
+        5 => (304 + index % 4 * 24, 327),
         6 => (39 + index * 25, 147),
         _ => (39 + index * 25, 201),
     }
@@ -704,6 +800,9 @@ pub fn desktop(
     window.set_target_fps(12);
     let mut f = Frame::new();
     let mut view = View::new(theme, still);
+    let mut sound = Playback::default();
+    let mut last_sound = (theme, 0);
+    let mut sound_problem = None;
     #[cfg(windows)]
     let mut fullscreen = crate::fullscreen::Fullscreen::default();
     #[cfg(windows)]
@@ -812,9 +911,29 @@ pub fn desktop(
         previous_mouse = mouse;
         for key in window.get_keys_pressed(KeyRepeat::No) {
             #[cfg(windows)]
-            if key == Key::F11 || (key == Key::Escape && fullscreen.active() && !view.searching) {
+            if key == Key::F11
+                || (key == Key::Escape
+                    && fullscreen.active()
+                    && !view.searching
+                    && view.picker.cursor.is_none())
+            {
                 window_issue =
                     (!fullscreen.toggle(&window)).then_some("Could not change fullscreen mode");
+                continue;
+            }
+            if view.picker.cursor.is_some() && !view.searching {
+                match key {
+                    Key::Escape | Key::T => view.picker.toggle(view.theme),
+                    Key::Left => view.picker.move_focus(-1),
+                    Key::Right => view.picker.move_focus(1),
+                    Key::Up => view.picker.move_focus(-2),
+                    Key::Down => view.picker.move_focus(2),
+                    Key::Enter => view.select_room(),
+                    Key::V => view.toggle_sound(),
+                    Key::LeftBracket => view.change_volume(false),
+                    Key::RightBracket => view.change_volume(true),
+                    _ => {}
+                }
                 continue;
             }
             if view.searching {
@@ -845,7 +964,10 @@ pub fn desktop(
                     }
                     Key::Escape => return Ok(()),
                     Key::Slash => view.searching = true,
-                    Key::T => view.theme = view.theme.toggle(),
+                    Key::T => view.picker.toggle(view.theme),
+                    Key::V => view.toggle_sound(),
+                    Key::LeftBracket => view.change_volume(false),
+                    Key::RightBracket => view.change_volume(true),
                     #[cfg(windows)]
                     Key::L if demo.is_none() => {
                         if let Some(id) = view.selected.as_deref() {
@@ -882,7 +1004,20 @@ pub fn desktop(
         }) {
             terminal_message = Some((message, Instant::now() + Duration::from_secs(6)));
         }
-        let draw_issue = skin_issue.as_deref().or(issue.as_deref());
+        if last_sound != (view.theme, view.volume) {
+            sound_problem = if sound.sync(view.theme, view.volume) {
+                None
+            } else {
+                view.volume = 0;
+                Some(if cfg!(windows) {
+                    "Audio unavailable on this device"
+                } else {
+                    "Desktop audio needs FFplay. The browser view also supports sound."
+                })
+            };
+            last_sound = (view.theme, view.volume);
+        }
+        let draw_issue = skin_issue.as_deref().or(issue.as_deref()).or(sound_problem);
         #[cfg(windows)]
         let draw_issue = window_issue
             .or_else(|| {
@@ -901,6 +1036,48 @@ pub fn desktop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn room_selection_and_mute_are_independent() {
+        let mut view = View::new(Theme::Dojo, true);
+        view.click(ROOMS.x + 1, ROOMS.y + 1);
+        view.picker.move_focus(-1);
+        assert!(view.picker.cursor.is_some());
+        view.select_room();
+        assert!(view.theme == Theme::Snow);
+        assert_eq!(view.volume, 0);
+        view.click(AMBIENCE.x + 1, AMBIENCE.y + 1);
+        view.change_volume(true);
+        assert_eq!(view.volume, 2);
+        view.toggle_sound();
+        assert_eq!(view.volume, 0);
+        view.toggle_sound();
+        assert_eq!(view.volume, 2);
+        view.click(ROOMS.x + 1, ROOMS.y + 1);
+        let index = Theme::Reef.index();
+        let room = room_picker::card(index);
+        view.click(room.x + 1, room.y + 1);
+        assert!(view.theme == Theme::Reef);
+        assert_eq!(view.volume, 2);
+    }
+
+    #[test]
+    fn seats_avoid_labels_neighbors_and_roster() {
+        let mut seats = Vec::new();
+        for (zone, count) in SEATS.into_iter().enumerate() {
+            for seat in 0..count {
+                let (x, y) = location(zone, seat);
+                let bounds = sprite_bounds(x, y);
+                assert!(bounds.x >= 14 && bounds.x + bounds.w < 404);
+                assert!(bounds.y >= 69 && bounds.y + bounds.h < 346);
+                assert!(ZONES
+                    .iter()
+                    .all(|area| !bounds.overlaps(rect(area.x, area.y, area.w, 16))));
+                assert!(seats.iter().all(|other| !bounds.overlaps(*other)));
+                seats.push(bounds);
+            }
+        }
+    }
 
     #[test]
     fn all_statuses_have_distinct_zones_with_visible_seats() {

@@ -221,7 +221,7 @@ pub fn creature(
                     pixel(-6, -7, 3, 4, color);
                     pixel(4, -7, 3, 4, color);
                     pixel(-5, -2, 11, 3, dark);
-                    pixel(5, 3, 7, 3, color);
+                    pixel(5, 3, 6, 3, color);
                     pixel(8, 3, 2, 3, dark);
                 }
             }
