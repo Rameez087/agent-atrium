@@ -444,12 +444,15 @@ mod tests {
             .unwrap();
         }
         writeln!(file, r#"{{"type":"user","message":{{"content":"test"}}}}"#).unwrap();
+        // Windows can defer publishing the last-write time until the writer closes.
+        drop(file);
         let mut discovery = Discovery {
             roots: vec![dir.path().into()],
             ..Default::default()
         };
         let old = discovery.merge(Vec::new()).pop().unwrap();
         assert_eq!(old.name, "Original release review");
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
         writeln!(
             file,
             r#"{{"type":"custom-title","customTitle":"Review Android rollout"}}"#
