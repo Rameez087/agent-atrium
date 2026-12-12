@@ -1,6 +1,6 @@
 use crate::{
     art::{self, rect, Frame, Theme, BG, HEIGHT, INK, LINE, MUTED, PANEL, PINK, WIDTH, ZONES},
-    atmosphere::Playback,
+    atmosphere::{Playback, Preset},
     discovery::Discovery,
     model::{self, Agent, Status},
     room_picker::{self, Picker},
@@ -15,7 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PAGE: usize = 8;
+const PAGE: usize = 11;
+const ROSTER_ROWS: art::Rect = rect(419, 126, 199, PAGE as i32 * 16);
 const ROOMS: art::Rect = rect(461, 16, 163, 36);
 const AMBIENCE: art::Rect = rect(264, 16, 78, 36);
 const SEATS: [usize; Status::COUNT] = [12, 4, 9, 4, 4, 4, 3, 3];
@@ -141,6 +142,10 @@ impl Motion {
     }
 }
 
+fn sound_row(index: usize) -> art::Rect {
+    rect(22, 94 + index as i32 * 25, 374, 22)
+}
+
 pub struct View {
     theme: Theme,
     still: bool,
@@ -155,6 +160,8 @@ pub struct View {
     pages: usize,
     started: Instant,
     picker: Picker,
+    sound: Preset,
+    sound_cursor: Option<usize>,
     volume: u8,
     last_volume: u8,
     scenery: Option<(Theme, Frame)>,
@@ -176,6 +183,8 @@ impl View {
             pages: 1,
             started: Instant::now(),
             picker: Picker::default(),
+            sound: Preset::Room,
+            sound_cursor: None,
             volume: 0,
             last_volume: 1,
             scenery: None,
@@ -232,8 +241,10 @@ impl View {
     }
 
     fn target_at(&self, x: i32, y: i32) -> Option<&str> {
-        if rect(419, 174, 199, 128).hit(x, y) {
-            self.rows.get(((y - 174) / 16) as usize).map(String::as_str)
+        if ROSTER_ROWS.hit(x, y) {
+            self.rows
+                .get(((y - ROSTER_ROWS.y) / 16) as usize)
+                .map(String::as_str)
         } else {
             self.hit_sprites
                 .iter()
@@ -245,18 +256,23 @@ impl View {
 
     fn click(&mut self, x: i32, y: i32) {
         if ROOMS.hit(x, y) {
-            self.picker.toggle(self.theme);
+            self.toggle_rooms();
         } else if AMBIENCE.hit(x, y) {
-            self.toggle_sound();
+            self.toggle_sound_menu();
+        } else if self.sound_cursor.is_some() && rect(14, 69, 390, 305).hit(x, y) {
+            if let Some(index) = (0..Preset::ALL.len()).find(|i| sound_row(*i).hit(x, y)) {
+                self.select_sound(index);
+            }
+            return;
         } else if self.picker.cursor.is_some() && rect(14, 69, 390, 305).hit(x, y) {
             if let Some(index) = room_picker::hit(x, y) {
                 self.picker.cursor = Some(index);
                 self.select_room();
             }
             return;
-        } else if rect(515, 123, 101, 20).hit(x, y) {
+        } else if rect(515, 75, 101, 20).hit(x, y) {
             self.cycle_filter();
-        } else if rect(419, 148, 199, 21).hit(x, y) {
+        } else if rect(419, 100, 199, 21).hit(x, y) {
             self.searching = true;
             return;
         } else if rect(418, 310, 36, 17).hit(x, y) {
@@ -267,6 +283,27 @@ impl View {
             self.selected = Some(id.to_owned());
         }
         self.searching = false;
+    }
+
+    fn toggle_rooms(&mut self) {
+        self.sound_cursor = None;
+        self.picker.toggle(self.theme);
+    }
+
+    fn toggle_sound_menu(&mut self) {
+        self.picker.cursor = None;
+        self.sound_cursor = match self.sound_cursor {
+            Some(_) => None,
+            None => Preset::ALL.iter().position(|preset| *preset == self.sound),
+        };
+    }
+
+    fn select_sound(&mut self, index: usize) {
+        self.sound = Preset::ALL[index];
+        self.sound_cursor = None;
+        if self.volume == 0 {
+            self.volume = self.last_volume;
+        }
     }
 
     fn toggle_sound(&mut self) {
@@ -295,6 +332,35 @@ impl View {
     }
 
     fn draw_room(&mut self, frame: &mut Frame, agents: &[Agent]) {
+        if let Some(focus) = self.sound_cursor {
+            self.hit_sprites.clear();
+            frame.box_fill(rect(14, 69, 390, 305), LINE, PANEL);
+            frame.text(22, 79, "SOUND", INK, 1);
+            for (index, preset) in Preset::ALL.into_iter().enumerate() {
+                let row = sound_row(index);
+                let active = self.sound == preset;
+                frame.box_fill(row, if focus == index { PINK } else { LINE }, BG);
+                if active {
+                    frame.text(row.x + 6, row.y + 8, "*", PINK, 1);
+                }
+                frame.text(row.x + 19, row.y + 8, preset.label(), INK, 1);
+                frame.text(
+                    row.x + 159,
+                    row.y + 8,
+                    &clip(preset.description(), 26),
+                    MUTED,
+                    1,
+                );
+            }
+            frame.text(
+                22,
+                354,
+                "Up/Down  Enter to play  V mute  [ ] level",
+                MUTED,
+                1,
+            );
+            return;
+        }
         if self.picker.cursor.is_some() {
             self.hit_sprites.clear();
             self.picker.draw(frame, self.theme);
@@ -319,7 +385,6 @@ impl View {
             crate::rooms::air(frame, self.theme, self.started.elapsed().as_millis());
         }
         self.draw_agents(frame, agents);
-        frame.text(25, 354, "Select an agent to see what it needs", MUTED, 1);
     }
 
     pub fn draw(&mut self, f: &mut Frame, agents: &[Agent], demo: bool, error: Option<&str>) {
@@ -344,7 +409,7 @@ impl View {
         );
         f.box_fill(ROOMS, LINE, PANEL);
         f.box_fill(AMBIENCE, LINE, PANEL);
-        f.text(271, 23, "Ambience", INK, 1);
+        f.text(271, 23, "A Sound", INK, 1);
         f.text(
             271,
             37,
@@ -371,7 +436,7 @@ impl View {
             f.text(
                 15,
                 385,
-                "T Rooms   V Sound   S Skin   / Search   F Filter   M Motion   PgUp/PgDn",
+                "T Rooms   A Sound   S Skin   / Search   F Filter   M Motion",
                 MUTED,
                 1,
             );
@@ -489,43 +554,13 @@ impl View {
     }
 
     fn draw_roster(&mut self, f: &mut Frame, agents: &[Agent], _demo: bool) {
-        let waiting = agents
-            .iter()
-            .filter(|a| a.status == Status::Waiting)
-            .count();
-        let approval = agents
-            .iter()
-            .filter(|a| a.status == Status::Approval)
-            .count();
-        let failed = agents.iter().filter(|a| a.status == Status::Failed).count();
-        let done = agents.iter().filter(|a| a.status == Status::Done).count();
-        f.box_fill(rect(413, 69, 213, 47), LINE, PANEL);
-        let attention = if waiting + approval + failed == 0 {
-            PINK
-        } else {
-            Status::Waiting.color()
-        };
-        f.text(
-            422,
-            78,
-            &format!("{waiting} INPUT / {approval} APPROVE"),
-            attention,
-            1,
-        );
-        f.text(
-            422,
-            96,
-            &clip(&format!("{done} done  /  {failed} failed"), 24),
-            MUTED,
-            1,
-        );
-        f.box_fill(rect(413, 120, 213, 262), LINE, PANEL);
-        f.text(421, 130, &format!("ROSTER {}", agents.len()), INK, 1);
-        f.box_fill(rect(515, 123, 101, 20), LINE, BG);
+        f.box_fill(rect(413, 69, 213, 313), LINE, PANEL);
+        f.text(421, 82, &format!("ROSTER {}", agents.len()), INK, 1);
+        f.box_fill(rect(515, 75, 101, 20), LINE, BG);
         let label = FILTERS[self.filter].map_or("All", Status::label);
-        f.text(522, 130, &format!("{label} >"), MUTED, 1);
+        f.text(522, 82, &format!("{label} >"), MUTED, 1);
         f.box_fill(
-            rect(419, 148, 199, 21),
+            rect(419, 100, 199, 21),
             if self.searching { PINK } else { LINE },
             BG,
         );
@@ -538,7 +573,7 @@ impl View {
         } else {
             &self.search
         };
-        f.text(425, 155, &clip(search, 23), MUTED, 1);
+        f.text(425, 107, &clip(search, 23), MUTED, 1);
 
         let mut roster: Vec<_> = agents.iter().filter(|agent| self.matches(agent)).collect();
         roster.sort_by(|a, b| {
@@ -551,7 +586,7 @@ impl View {
         self.page = self.page.min(self.pages - 1);
         self.rows.clear();
         for (row, agent) in roster.iter().skip(self.page * PAGE).take(PAGE).enumerate() {
-            let y = 174 + row as i32 * 16;
+            let y = ROSTER_ROWS.y + row as i32 * 16;
             let selected = self.is_selected(agent);
             f.fill(
                 rect(419, y, 199, 15),
@@ -592,7 +627,7 @@ impl View {
         if self.rows.is_empty() {
             f.text(
                 426,
-                184,
+                136,
                 if agents.is_empty() {
                     "No agents yet"
                 } else {
@@ -801,7 +836,7 @@ pub fn desktop(
     let mut f = Frame::new();
     let mut view = View::new(theme, still);
     let mut sound = Playback::default();
-    let mut last_sound = (theme, 0);
+    let mut last_sound = (Preset::Room.resolve(theme), 0);
     let mut sound_problem = None;
     #[cfg(windows)]
     let mut fullscreen = crate::fullscreen::Fullscreen::default();
@@ -915,15 +950,34 @@ pub fn desktop(
                 || (key == Key::Escape
                     && fullscreen.active()
                     && !view.searching
-                    && view.picker.cursor.is_none())
+                    && view.picker.cursor.is_none()
+                    && view.sound_cursor.is_none())
             {
                 window_issue =
                     (!fullscreen.toggle(&window)).then_some("Could not change fullscreen mode");
                 continue;
             }
+            if let Some(index) = view.sound_cursor.filter(|_| !view.searching) {
+                match key {
+                    Key::Escape | Key::A => view.toggle_sound_menu(),
+                    Key::T => view.toggle_rooms(),
+                    Key::Up => {
+                        view.sound_cursor =
+                            Some((index + Preset::ALL.len() - 1) % Preset::ALL.len())
+                    }
+                    Key::Down => view.sound_cursor = Some((index + 1) % Preset::ALL.len()),
+                    Key::Enter => view.select_sound(index),
+                    Key::V => view.toggle_sound(),
+                    Key::LeftBracket => view.change_volume(false),
+                    Key::RightBracket => view.change_volume(true),
+                    _ => {}
+                }
+                continue;
+            }
             if view.picker.cursor.is_some() && !view.searching {
                 match key {
-                    Key::Escape | Key::T => view.picker.toggle(view.theme),
+                    Key::Escape | Key::T => view.toggle_rooms(),
+                    Key::A => view.toggle_sound_menu(),
                     Key::Left => view.picker.move_focus(-1),
                     Key::Right => view.picker.move_focus(1),
                     Key::Up => view.picker.move_focus(-2),
@@ -964,7 +1018,8 @@ pub fn desktop(
                     }
                     Key::Escape => return Ok(()),
                     Key::Slash => view.searching = true,
-                    Key::T => view.picker.toggle(view.theme),
+                    Key::T => view.toggle_rooms(),
+                    Key::A => view.toggle_sound_menu(),
                     Key::V => view.toggle_sound(),
                     Key::LeftBracket => view.change_volume(false),
                     Key::RightBracket => view.change_volume(true),
@@ -1004,8 +1059,9 @@ pub fn desktop(
         }) {
             terminal_message = Some((message, Instant::now() + Duration::from_secs(6)));
         }
-        if last_sound != (view.theme, view.volume) {
-            sound_problem = if sound.sync(view.theme, view.volume) {
+        let track = view.sound.resolve(view.theme);
+        if last_sound != (track, view.volume) {
+            sound_problem = if sound.sync(track, view.volume) {
                 None
             } else {
                 view.volume = 0;
@@ -1015,7 +1071,7 @@ pub fn desktop(
                     "Desktop audio needs FFplay. The browser view also supports sound."
                 })
             };
-            last_sound = (view.theme, view.volume);
+            last_sound = (track, view.volume);
         }
         let draw_issue = skin_issue.as_deref().or(issue.as_deref()).or(sound_problem);
         #[cfg(windows)]
@@ -1044,9 +1100,16 @@ mod tests {
         view.picker.move_focus(-1);
         assert!(view.picker.cursor.is_some());
         view.select_room();
-        assert!(view.theme == Theme::Snow);
+        assert!(view.theme == Theme::Ember);
         assert_eq!(view.volume, 0);
         view.click(AMBIENCE.x + 1, AMBIENCE.y + 1);
+        let index = Preset::ALL
+            .iter()
+            .position(|preset| *preset == Preset::Rain)
+            .unwrap();
+        let row = sound_row(index);
+        view.click(row.x + 1, row.y + 1);
+        assert_eq!(view.sound, Preset::Rain);
         view.change_volume(true);
         assert_eq!(view.volume, 2);
         view.toggle_sound();
@@ -1058,7 +1121,21 @@ mod tests {
         let room = room_picker::card(index);
         view.click(room.x + 1, room.y + 1);
         assert!(view.theme == Theme::Reef);
+        assert_eq!(view.sound.resolve(view.theme), Preset::Rain);
         assert_eq!(view.volume, 2);
+    }
+
+    #[test]
+    fn sound_rows_fit_beside_roster_and_leave_space_for_controls() {
+        for (index, preset) in Preset::ALL.into_iter().enumerate() {
+            let row = sound_row(index);
+            assert!(row.x + row.w < ROSTER_ROWS.x);
+            assert!(row.y + row.h < 354);
+            assert!(19 + preset.label().len() * 8 < 159);
+            if index > 0 {
+                assert!(!row.overlaps(sound_row(index - 1)));
+            }
+        }
     }
 
     #[test]
@@ -1142,7 +1219,7 @@ mod tests {
         let mut view = View::new(Theme::Dojo, true);
         view.selected = Some(agents[49].id.clone());
         view.draw(&mut f, &agents, true, None);
-        assert_eq!(view.pages, 7);
+        assert_eq!(view.pages, 50_usize.div_ceil(PAGE));
         assert_eq!(view.hit_sprites.len(), SEATS[Status::Waiting.zone()]);
         assert!(view.hit_sprites.iter().any(|(_, id)| id == &agents[49].id));
         let mut rows = Vec::new();
@@ -1162,10 +1239,19 @@ mod tests {
         let mut view = View::new(Theme::Office, true);
         let mut f = Frame::new();
         view.draw(&mut f, &agents, true, None);
-        assert!(view
+        let waiting = agents
+            .iter()
+            .filter(|agent| agent.status == Status::Waiting)
+            .count();
+        let states: Vec<_> = view
             .rows
             .iter()
-            .all(|id| agents.iter().find(|a| &a.id == id).unwrap().status == Status::Waiting));
+            .map(|id| agents.iter().find(|agent| &agent.id == id).unwrap().status)
+            .collect();
+        assert!(states[..waiting]
+            .iter()
+            .all(|status| *status == Status::Waiting));
+        assert!(!states[waiting..].contains(&Status::Waiting));
         view.search = "aki".into();
         view.draw(&mut f, &agents, true, None);
         assert_eq!(view.rows.len(), 4);

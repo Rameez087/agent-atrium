@@ -31,7 +31,8 @@
   <h1>Agent Atrium</h1>
   <div class="room-controls">
     <label>Room <select id="theme"><option value="dojo">Sakura Dojo</option></select></label>
-    <button type="button" id="ambience" aria-pressed="false">Ambience off</button>
+    <label>Sound <select id="sound"><option value="room">Follow room</option></select></label>
+    <button type="button" id="ambience" aria-pressed="false">Play sound</button>
     <label>Volume <input class="volume" id="volume" type="range" min="0" max="100" value="35"></label>
   </div>
 </header>
@@ -53,6 +54,7 @@
   const search = document.querySelector('#search');
   const status = document.querySelector('#status');
   const theme = document.querySelector('#theme');
+  const sound = document.querySelector('#sound');
   const track = document.querySelector('#track');
   const ambience = document.querySelector('#ambience');
   const volume = document.querySelector('#volume');
@@ -63,10 +65,11 @@
     const request = ++playbackRequest;
     playing = enabled;
     ambience.setAttribute('aria-pressed', String(enabled));
-    ambience.textContent = enabled ? 'Ambience on' : 'Ambience off';
+    ambience.textContent = enabled ? 'Mute sound' : 'Play sound';
     audioMessage.hidden = true;
     if (!enabled) { track.pause(); return; }
-    const src = '/ambience.wav?theme=' + encodeURIComponent(theme.value);
+    const src = '/ambience.wav?sound=' + encodeURIComponent(sound.value)
+      + (sound.value === 'room' ? '&theme=' + encodeURIComponent(theme.value) : '');
     if (track.getAttribute('src') !== src) track.src = src;
     track.volume = Number(volume.value) / 100;
     track.play().catch(() => {
@@ -77,7 +80,16 @@
     });
   }
   ambience.addEventListener('click', () => setSound(!playing));
+  sound.addEventListener('change', () => setSound(true));
   volume.addEventListener('input', () => { track.volume = Number(volume.value) / 100; });
+  async function loadSounds() {
+    try {
+      const response = await fetch('/sounds.json');
+      if (!response.ok) return;
+      const choices = await response.json();
+      sound.replaceChildren(...choices.map(item => new Option(item.name, item.id)));
+    } catch { /* Keep Follow room available. */ }
+  }
   async function loadRooms() {
     try {
       const response = await fetch('/themes.json');
@@ -99,9 +111,7 @@
   let previous;
   function refreshRoom() { room.src = '/room.png?theme=' + theme.value + '&v=' + Date.now(); }
   function render() {
-    const waiting = agents.filter(agent => ['waiting', 'approval'].includes(agent.status)).length;
-    const failed = agents.filter(agent => agent.status === 'failed').length;
-    const headline = agents.length + ' agents / ' + waiting + ' waiting / ' + failed + ' failed';
+    const headline = 'Agent roster (' + agents.length + ')';
     if (summary.textContent !== headline) summary.textContent = headline;
     const query = search.value.toLowerCase();
     const entries = agents.filter(a => (!status.value || a.status === status.value)
@@ -141,8 +151,9 @@
   }
   search.addEventListener('input', render);
   status.addEventListener('change', render);
-  theme.addEventListener('change', () => { refreshRoom(); if (playing) setSound(true); });
+  theme.addEventListener('change', () => { refreshRoom(); if (playing && sound.value === 'room') setSound(true); });
   loadRooms();
+  loadSounds();
   poll();
 </script>
 </html>

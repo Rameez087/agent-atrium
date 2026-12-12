@@ -1,6 +1,6 @@
 use crate::{
     art::{Frame, Theme},
-    atmosphere,
+    atmosphere::{self, Preset},
     board::{self, View},
     discovery::Discovery,
     rooms::parse_theme,
@@ -110,15 +110,32 @@ fn request(
             let json = serde_json::to_vec(&catalog).map_err(io::Error::other)?;
             reply(stream, "200 OK", "application/json", &json)
         }
-        "/ambience.wav" => match parse_theme(query) {
-            Some(theme) => reply(
-                stream,
-                "200 OK",
-                "audio/wav",
-                &atmosphere::wave(theme, 0.75),
-            ),
-            None => reply(stream, "404 Not Found", "text/plain", b"Room not found"),
-        },
+        "/sounds.json" => {
+            let catalog: Vec<_> = Preset::ALL
+                .into_iter()
+                .map(|sound| serde_json::json!({"id": sound.id(), "name": sound.label()}))
+                .collect();
+            let json = serde_json::to_vec(&catalog).map_err(io::Error::other)?;
+            reply(stream, "200 OK", "application/json", &json)
+        }
+        "/ambience.wav" => {
+            let id = query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("sound="));
+            let track = match id.map_or(Some(Preset::Room), Preset::from_id) {
+                Some(Preset::Room) => parse_theme(query).map(|theme| Preset::Room.resolve(theme)),
+                other => other,
+            };
+            match track {
+                Some(track) => reply(
+                    stream,
+                    "200 OK",
+                    "audio/wav",
+                    &atmosphere::wave(track, 0.75),
+                ),
+                None => reply(stream, "404 Not Found", "text/plain", b"Sound not found"),
+            }
+        }
         "/agents.json" | "/room.png" => {
             let agents = match board::source(dir, demo, discovered) {
                 Ok(agents) => agents,

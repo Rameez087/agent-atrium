@@ -4,15 +4,15 @@ use crate::art::{
 };
 
 const THUMB_W: usize = 48;
-const THUMB_H: usize = 35;
+const THUMB_H: usize = 29;
 const COLS: usize = 2;
 
 pub fn card(index: usize) -> Rect {
     rect(
         22 + (index % COLS) as i32 * 188,
-        96 + (index / COLS) as i32 * 51,
+        94 + (index / COLS) as i32 * 43,
         182,
-        47,
+        39,
     )
 }
 
@@ -84,12 +84,11 @@ impl Picker {
             }
             frame.text(area.x + 59, area.y + 10, theme.label(), INK, 1);
             if theme == active {
-                frame.text(area.x + 59, area.y + 26, "Current", PINK, 1);
+                frame.text(area.x + 59, area.y + 23, "Current", PINK, 1);
             } else {
-                frame.text(area.x + 59, area.y + 26, theme.sound(), MUTED, 1);
+                frame.text(area.x + 59, area.y + 23, theme.sound(), MUTED, 1);
             }
         }
-        frame.text(22, 358, "Choose a room", MUTED, 1);
     }
 }
 
@@ -98,10 +97,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ten_cards_have_no_overlap_and_fit_their_labels() {
+    fn room_cards_have_no_overlap_and_fit_their_labels() {
         for (index, theme) in Theme::ALL.into_iter().enumerate() {
             let r = card(index);
-            assert!(r.x >= 14 && r.x + r.w <= 404 && r.y >= 69 && r.y + r.h <= 353);
+            assert!(r.x >= 14 && r.x + r.w <= 404 && r.y >= 69 && r.y + r.h <= 354);
             assert!(theme.label().chars().count() * 8 <= (r.w - 63) as usize);
             assert!(theme.sound().chars().count() * 8 <= (r.w - 63) as usize);
             assert_eq!(hit(r.x + 1, r.y + 1), Some(index));

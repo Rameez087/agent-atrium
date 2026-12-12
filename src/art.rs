@@ -23,10 +23,11 @@ pub enum Theme {
     Orbit,
     Forge,
     Snow,
+    Ember,
 }
 
 impl Theme {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Dojo,
         Self::Office,
         Self::Woodland,
@@ -37,6 +38,7 @@ impl Theme {
         Self::Orbit,
         Self::Forge,
         Self::Snow,
+        Self::Ember,
     ];
 
     pub fn index(self) -> usize {
@@ -55,22 +57,12 @@ impl Theme {
             "Orbital Lab",
             "Desert Forge",
             "Snow Station",
+            "Ember Keep",
         ][self.index()]
     }
 
     pub fn sound(self) -> &'static str {
-        [
-            "Wind chimes",
-            "Fan & keys",
-            "Birds & leaves",
-            "Water bubbles",
-            "Wind & birds",
-            "Fire crackle",
-            "Rain on glass",
-            "Cabin hum",
-            "Bellows & iron",
-            "Snow & wind",
-        ][self.index()]
+        crate::atmosphere::Preset::Room.resolve(self).label()
     }
 
     pub fn zones(self) -> [&'static str; Status::COUNT] {
@@ -85,6 +77,7 @@ impl Theme {
             ("Lab Benches", "Input"),
             ("Workbenches", "Input"),
             ("Field Desks", "Input"),
+            ("Map Tables", "Input"),
         ][self.index()];
         [
             work, input, "Idle", "Done", "Approval", "Failed", "Stopped", "Closed",

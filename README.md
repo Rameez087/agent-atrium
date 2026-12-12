@@ -25,11 +25,17 @@ Setup is currently unsigned. Windows SmartScreen may warn about unfamiliar downl
 
 ## Rooms and ambience
 
-Press **T** or click the room name to open the ten-room gallery beside the agent roster. Use the arrow keys to move, **Enter** to select, and **Esc** to close the gallery. All rooms share the same status areas and agent roster, with a different environment, cast, and soundscape.
+Press **T** or click the room name to open the eleven-room gallery beside the agent roster. Use the arrow keys to move, **Enter** to select, and **Esc** to close the gallery. All rooms share the same status areas and agent roster, with a different environment, cast, and soundscape.
 
-![All ten Agent Atrium rooms](screenshots/rooms.png)
+Ember Keep is an original dark-fantasy hall with a glowing fire pit, cloaked characters, and drifting sparks.
 
-Sound starts off. Click **Ambience** or press **V** to toggle it. Use **[** and **]** to adjust the level. Windows plays the loops natively. The Linux and macOS desktop builds use FFplay when installed. The local browser dashboard has its own sound toggle and volume slider.
+![Ember Keep with 50 demo agents](screenshots/ember-keep.png)
+
+[View the other ten rooms](screenshots/rooms.png)
+
+Sound starts off. Press **A** or click **Sound**, then choose **Follow room**, **Campfire**, **Window rain**, **Wind**, **Forest birds**, **Running water**, **Room tone**, **Lo-fi**, **Fire + lo-fi**, or **Rain + lo-fi**. A fixed preset keeps playing when you change rooms. Press **V** to mute or unmute and use **[** and **]** to adjust the level. The local browser dashboard also has a sound picker and volume slider.
+
+Recordings and music are bundled offline under CC0. See [Audio credits](assets/audio/CREDITS.md). Windows plays audio natively, and Linux and macOS desktop playback use FFplay when installed.
 
 See the [room research and art direction](tasks/room-research.md) for the settings, inspiration, and review criteria.
 

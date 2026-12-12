@@ -20,7 +20,7 @@ struct Palette {
     light: u32,
 }
 
-const PALETTES: [Palette; 5] = [
+const PALETTES: [Palette; 6] = [
     Palette {
         sky: 0x382330,
         floor: 0x59403b,
@@ -70,6 +70,16 @@ const PALETTES: [Palette; 5] = [
         wood: 0x8d97ad,
         ink: 0xc6d5df,
         light: 0xe8b489,
+    },
+    Palette {
+        sky: 0x21212e,
+        floor: 0x39363e,
+        plank: 0x49424a,
+        mat: 0x514653,
+        shadow: 0x251e28,
+        wood: 0x746170,
+        ink: 0xab8e8c,
+        light: 0xffb371,
     },
 ];
 
@@ -144,6 +154,7 @@ pub fn draw(f: &mut Frame, theme: Theme) {
         Theme::Rain => rain(f, p),
         Theme::Orbit => orbit(f, p),
         Theme::Forge => forge(f, p),
+        Theme::Ember => keep(f, p),
         _ => snow(f, p),
     }
     f.box_fill(rect(185, 346, 35, 6), p.shadow, p.wood);
@@ -269,6 +280,69 @@ fn snow(f: &mut Frame, p: &Palette) {
     f.fill(rect(22, 108, 375, 3), p.ink);
 }
 
+fn keep(f: &mut Frame, p: &Palette) {
+    for y in (78..129).step_by(7) {
+        for x in (22 + y % 14..395).step_by(21) {
+            f.fill(
+                rect(x, y, 17, 5),
+                [0x524550, 0x4c414e, 0x443a46][((x + y) % 3) as usize],
+            );
+        }
+    }
+    // Three stone arches open onto a foggy mountain skyline.
+    for x in [62, 205, 348] {
+        for y in 77..112 {
+            let half = (y - 75).min(21);
+            f.fill(rect(x - half - 3, y, half * 2 + 6, 1), p.ink);
+            f.fill(rect(x - half, y, half * 2, 1), 0x252638);
+            if y > 91 {
+                let ridge = ((y - 88) * 2).min(half);
+                f.fill(
+                    rect(x - ridge, y, ridge * 2, 1),
+                    if y % 3 == 0 { 0x696174 } else { 0x504a5c },
+                );
+            }
+        }
+        f.fill(rect(x - 25, 111, 50, 3), 0x6e5a66);
+    }
+    for x in [118, 290] {
+        f.fill(rect(x - 4, 82, 8, 26), 0x61515f);
+        f.fill(rect(x - 2, 84, 5, 21), 0x803f46);
+        f.fill(rect(x - 1, 88, 3, 8), 0xb4775a);
+    }
+    // The fire pit occupies the spare lower alcove, clear of labels and seats.
+    for (width, y, color) in [
+        (83, 286, 0x594650),
+        (67, 292, 0x705054),
+        (49, 300, 0x8b574e),
+    ] {
+        f.fill(rect(204 - width / 2, y, width, 18), color);
+    }
+    for (x, y) in [
+        (184, 316),
+        (189, 320),
+        (198, 323),
+        (209, 323),
+        (218, 319),
+        (223, 315),
+    ] {
+        f.box_fill(rect(x - 3, y, 8, 5), 0x4a3740, 0x9c7670);
+    }
+    f.fill(rect(189, 315, 31, 4), 0x362832);
+    f.fill(rect(193, 313, 21, 4), 0xac583e);
+    for (x, h, color) in [
+        (192, 7, 0xd66343),
+        (196, 13, 0xf17a46),
+        (201, 22, 0xfca052),
+        (205, 16, 0xffce74),
+        (210, 12, 0xe97942),
+        (214, 7, 0xcea44e),
+    ] {
+        f.fill(rect(x, 315 - h, 4, h), color);
+    }
+    f.fill(rect(202, 306, 5, 7), 0xffe0a4);
+}
+
 pub fn avatar(f: &mut Frame, theme: Theme, x: i32, y: i32, seed: usize, step: i32, seated: bool) {
     let y = y - i32::from(seated) + step;
     let dark = 0x242332;
@@ -299,6 +373,13 @@ pub fn avatar(f: &mut Frame, theme: Theme, x: i32, y: i32, seed: usize, step: i3
             f.fill(rect(x - 6, y - 8, 13, 2), 0xecb17b);
             f.fill(rect(x - 6, y - 5, 13, 4), 0x4b444a);
             f.fill(rect(x - 3, y + 1, 7, 3), accent);
+        }
+        Theme::Ember => {
+            let cloak = [0x66424b, 0x555d72, 0x65566f, 0x6f584e][seed % 4];
+            f.fill(rect(x - 7, y - 4, 15, 9), cloak);
+            f.box_fill(rect(x - 5, y - 9, 11, 10), dark, 0xa198a7);
+            f.fill(rect(x - 5, y - 4, 11, 3), 0x383545);
+            f.fill(rect(x - 7, y + 2, 15, 1), accent);
         }
         _ => {
             f.box_fill(rect(x - 6, y - 9, 13, 14), dark, accent);
@@ -410,6 +491,12 @@ pub fn landmarks(f: &mut Frame, theme: Theme) {
                     f.fill(rect(x + dx, y + dy, 2, 2), 0xf4a766);
                 }
             }
+            Theme::Ember => {
+                let side = if index == 0 { 0 } else { 19 };
+                f.box_fill(rect(x + side, y + 24, 35, 9), 0x332832, 0x564954);
+                f.fill(rect(x + side + 4, y + 18, 27, 6), 0x6d5660);
+                f.fill(rect(x + side + 9, y + 15, 16, 4), 0x958070);
+            }
             Theme::Snow => {
                 f.box_fill(rect(x + 3, y + 13, 51, 24), 0x263b52, 0x758a9f);
                 f.fill(rect(x + 5, y + 13, 47, 3), 0xc5d5e5);
@@ -425,6 +512,17 @@ pub fn landmarks(f: &mut Frame, theme: Theme) {
 
 pub fn air(f: &mut Frame, theme: Theme, millis: u128) {
     let phase = (millis / 180 % 127) as i32;
+    if theme == Theme::Ember {
+        for index in 0..5 {
+            let rise = (phase + index * 7) % 25;
+            let x = 194 + (index * 11 + rise / 3) % 21;
+            f.fill(
+                rect(x, 304 - rise, 1, 2),
+                [0xed8d54, 0xfec37f][index as usize % 2],
+            );
+        }
+        return;
+    }
     let color = [
         0xe3aeae, 0x91aeb3, 0xc5a778, 0x8abac0, 0xd7b8a2, 0xf2ab77, 0x8ea9ba, 0xaab6dc, 0xf6a477,
         0xcbddea,
