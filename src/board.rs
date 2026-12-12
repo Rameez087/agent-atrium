@@ -556,7 +556,7 @@ impl View {
             f.fill(
                 rect(419, y, 199, 15),
                 if selected {
-                    0x494052
+                    0x403649
                 } else if row % 2 == 0 {
                     0x2b2d3c
                 } else {
