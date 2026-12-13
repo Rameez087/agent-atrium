@@ -20,6 +20,7 @@ mod skins;
 mod tab_title;
 #[cfg(windows)]
 mod terminal_window;
+mod ui;
 #[cfg(windows)]
 mod warp_tabs;
 mod web;

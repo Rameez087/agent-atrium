@@ -1,15 +1,15 @@
 use crate::{model::Status, skins::Skin};
-use font8x8::{UnicodeFonts, BASIC_FONTS, LATIN_FONTS};
+
 use std::io::Write;
 
 pub const WIDTH: usize = 640;
 pub const HEIGHT: usize = 400;
-pub const BG: u32 = 0x171822;
-pub const PANEL: u32 = 0x232533;
-pub const LINE: u32 = 0x393b4c;
+pub const BG: u32 = 0x14191f;
+pub const PANEL: u32 = 0x202830;
+pub const LINE: u32 = 0x39464f;
 pub const INK: u32 = 0xf6ecdf;
-pub const MUTED: u32 = 0xb2afc1;
-pub const PINK: u32 = 0xf4b9ca;
+pub const MUTED: u32 = 0xb0bec8;
+pub const PINK: u32 = 0xf5bc81;
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Theme {
@@ -141,24 +141,13 @@ impl Frame {
         self.fill(rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2), fill);
     }
 
-    pub fn text(&mut self, mut x: i32, y: i32, text: &str, color: u32, scale: i32) {
-        for ch in text.chars() {
-            let glyph = BASIC_FONTS
-                .get(ch)
-                .or_else(|| LATIN_FONTS.get(ch))
-                .unwrap_or([0, 60, 66, 12, 16, 0, 16, 0]);
-            for (dy, row) in glyph.into_iter().enumerate() {
-                for dx in 0..8 {
-                    if row & (1 << dx) != 0 {
-                        self.fill(
-                            rect(x + dx * scale, y + dy as i32 * scale, scale, scale),
-                            color,
-                        );
-                    }
-                }
-            }
-            x += 8 * scale;
-        }
+    pub fn text(&mut self, x: i32, y: i32, text: &str, color: u32, scale: i32) {
+        self.typeset(
+            rect(x, y - 2, WIDTH as i32 - x, 12),
+            text,
+            color,
+            scale == 2,
+        );
     }
 
     pub fn png(&self, writer: impl Write) -> Result<(), png::EncodingError> {

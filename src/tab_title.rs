@@ -8,7 +8,14 @@ pub fn matches(title: &str, name: &str) -> bool {
     }
     let title = normalize(title);
     let name = normalize(name);
-    !name.is_empty() && title == name
+    let plain = title
+        .trim_start_matches(['✳', '✻', '✽', '✶', '✢', '✦', '⠂', '●'])
+        .trim();
+    let plain = plain
+        .strip_suffix(" - claude code")
+        .or_else(|| plain.strip_suffix(" — claude code"))
+        .unwrap_or(plain);
+    !name.is_empty() && (title == name || plain == name)
 }
 
 #[cfg(any(windows, test))]
@@ -70,4 +77,46 @@ mod tests {
         )
         .is_none());
     }
+}
+
+// Both the session and the target must have a unique label. Shared project
+// directories are common, especially with multiple agents in one window.
+pub fn one_to_one(names: &[&str], titles: &[&str]) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        if !distinctive(name)
+            || names
+                .iter()
+                .filter(|other| matches(other, name) || matches(name, other))
+                .take(2)
+                .count()
+                != 1
+        {
+            continue;
+        }
+        if let Some(j) = unique(
+            titles
+                .iter()
+                .enumerate()
+                .filter_map(|(j, title)| matches(title, name).then_some(j)),
+        ) {
+            pairs.push((i, j));
+        }
+    }
+    pairs
+}
+
+#[test]
+fn links_only_distinct_session_and_tab_pairs() {
+    assert_eq!(
+        one_to_one(
+            &["Review", "Review", "Docs", "API", "Claude"],
+            &["Review", "Docs", "API", "API", "Claude"]
+        ),
+        vec![(2, 1)]
+    );
+    assert_eq!(
+        one_to_one(&["Auth", "Docs"], &["✳ Docs - Claude Code", "Auth"]),
+        vec![(0, 1), (1, 0)]
+    );
 }

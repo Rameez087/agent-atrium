@@ -195,6 +195,7 @@ pub fn wave(track: Preset, volume: f32) -> Vec<u8> {
 #[derive(Default)]
 pub struct Playback {
     current: Option<(Preset, u8)>,
+    started: Option<std::time::Instant>,
     #[cfg(windows)]
     memory: Vec<u8>,
     #[cfg(not(windows))]
@@ -209,11 +210,22 @@ impl Playback {
         if self.current == requested {
             return true;
         }
+        let resume = self.current.is_some_and(|(old, _)| old == track);
         self.stop();
         let Some(requested) = requested else {
             return true;
         };
-        let wav = wave(track, [0.0, 0.32, 0.58, 0.85][usize::from(level.min(3))]);
+        let mut wav = wave(track, f32::from(level.min(100)) / 100.0);
+        // Resume near the previous playhead when the backend reopens a loop.
+        if let Some(origin) = self.started.filter(|_| resume) {
+            let samples = (origin.elapsed().as_secs_f64() * RATE as f64) as usize;
+            let frames = (wav.len() - 44) / 2;
+            if frames > 0 {
+                wav[44..].rotate_left(2 * (samples % frames));
+            }
+        } else {
+            self.started = Some(std::time::Instant::now());
+        }
         let success = self.start(wav);
         if success {
             self.current = Some(requested);

@@ -82,7 +82,7 @@ jobs:
           $notes = @'
           Download the Windows x64 Setup executable and install Agent Atrium once. Open Agent Atrium from the Start menu.
 
-          Press T for illustrated Sakura Dojo, Axolotl Lagoon and Ember Keep. Press A to choose a sound and V to mute. The app loads one backdrop at a time. Use the CLI with open --compact for the smallest framebuffer.
+          New desktop controls, a draggable volume bar and improved automatic tab linking. Click Play or Mute, drag to set volume, or use the bracket keys. Select a session to check its link status. Windows checks open tabs for unique matching titles and learns from repeated submissions when names differ.
 
           Setup is currently unsigned. Windows SmartScreen may show a warning. The SHA-256 checksum is attached.
           '@

@@ -137,3 +137,11 @@ pub fn select(window: *mut c_void, matched: Match<'_>) -> bool {
     })
     .unwrap_or(false)
 }
+
+pub fn inventory(window: *mut c_void) -> Option<Vec<(String, Vec<i32>)>> {
+    with_tabs(window, |tabs| {
+        tabs.into_iter()
+            .map(|(title, element)| Some((title, runtime_id(&element)?)))
+            .collect()
+    })?
+}

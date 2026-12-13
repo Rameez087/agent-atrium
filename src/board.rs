@@ -18,11 +18,13 @@ use std::{
 
 const PAGE: usize = 11;
 const ROSTER_ROWS: art::Rect = rect(419, 126, 199, PAGE as i32 * 16);
-const ROOMS: art::Rect = rect(461, 16, 163, 36);
-const AMBIENCE: art::Rect = rect(264, 16, 78, 36);
+const ROOMS: art::Rect = rect(172, 12, 127, 43);
+const AMBIENCE: art::Rect = rect(305, 12, 114, 43);
+const MUTE: art::Rect = rect(425, 12, 47, 43);
+const VOLUME: art::Rect = rect(476, 27, 89, 25);
 const SEATS: [usize; Status::COUNT] = [12, 4, 9, 4, 4, 4, 3, 3];
 #[cfg(windows)]
-const FULLSCREEN_BUTTON: art::Rect = rect(346, 16, 109, 36);
+const FULLSCREEN_BUTTON: art::Rect = rect(576, 12, 50, 43);
 #[cfg(windows)]
 const SKIN_BUTTON: art::Rect = rect(419, 366, 133, 14);
 #[cfg(windows)]
@@ -147,6 +149,15 @@ fn sound_row(index: usize) -> art::Rect {
     rect(22, 94 + index as i32 * 25, 374, 22)
 }
 
+#[cfg(any(windows, test))]
+fn terminal_owner<'a>(agent: &'a Agent, agents: &'a [Agent]) -> &'a Agent {
+    agent
+        .parent
+        .as_ref()
+        .and_then(|id| agents.iter().find(|a| &a.id == id))
+        .unwrap_or(agent)
+}
+
 pub struct View {
     theme: Theme,
     still: bool,
@@ -165,6 +176,8 @@ pub struct View {
     sound_cursor: Option<usize>,
     volume: u8,
     last_volume: u8,
+    #[cfg(windows)]
+    selected_linked: bool,
     gallery: paint::Gallery,
     scenery: Option<(Theme, Frame)>,
 }
@@ -188,7 +201,9 @@ impl View {
             sound: Preset::Room,
             sound_cursor: None,
             volume: 0,
-            last_volume: 1,
+            last_volume: 35,
+            #[cfg(windows)]
+            selected_linked: false,
             gallery: paint::Gallery::default(),
             scenery: None,
         }
@@ -258,7 +273,11 @@ impl View {
     }
 
     fn click(&mut self, x: i32, y: i32) {
-        if ROOMS.hit(x, y) {
+        if MUTE.hit(x, y) {
+            self.toggle_sound();
+        } else if VOLUME.hit(x, y) {
+            self.drag_volume(x);
+        } else if ROOMS.hit(x, y) {
             self.toggle_rooms();
         } else if AMBIENCE.hit(x, y) {
             self.toggle_sound_menu();
@@ -317,12 +336,20 @@ impl View {
         };
     }
 
+    fn drag_volume(&mut self, x: i32) {
+        let width = VOLUME.w - 1;
+        self.set_volume((((x - VOLUME.x).clamp(0, width) * 100 + width / 2) / width) as u8);
+    }
+
     fn change_volume(&mut self, up: bool) {
-        self.volume = if up {
-            (self.volume + 1).min(3)
+        self.set_volume(if up {
+            self.volume.saturating_add(5)
         } else {
-            self.volume.saturating_sub(1)
-        };
+            self.volume.saturating_sub(5)
+        });
+    }
+    fn set_volume(&mut self, value: u8) {
+        self.volume = value.min(100);
         if self.volume > 0 {
             self.last_volume = self.volume;
         }
@@ -410,43 +437,62 @@ impl View {
 
     pub fn draw(&mut self, f: &mut Frame, agents: &[Agent], demo: bool, error: Option<&str>) {
         f.pixels.fill(BG);
-        f.fill(rect(14, 16, 31, 34), 0x513747);
-        f.fill(rect(16, 18, 27, 30), 0x6a4556);
-        for (dx, dy) in [(0, -5), (-5, 0), (5, 0), (-3, 5), (3, 5)] {
-            f.disc(29 + dx, 32 + dy, 4, PINK);
+        f.rounded(rect(14, 16, 30, 34), 9, 0x354840);
+        for (dx, dy) in [(0, -6), (-6, -1), (6, -1), (-4, 5), (4, 5)] {
+            f.disc(29 + dx, 33 + dy, 4, 0xa7d5bc);
         }
-        f.disc(29, 32, 2, 0xfdde9a);
-        f.text(54, 17, "AGENT ATRIUM", INK, 2);
-        f.text(
-            55,
-            40,
+        f.disc(29, 33, 3, PINK);
+        f.typeset(rect(51, 15, 119, 22), "Agent Atrium", INK, true);
+        f.disc(54, 43, 2, if demo { PINK } else { 0x8fdbc2 });
+        f.label(
+            61,
+            37,
+            108,
             if demo {
-                "DEMO  /  TERMINAL AGENTS"
+                "Demo sessions"
             } else {
-                "LIVE  /  TERMINAL AGENTS"
+                "Live sessions"
             },
             MUTED,
-            1,
         );
-        f.box_fill(ROOMS, LINE, PANEL);
-        f.box_fill(AMBIENCE, LINE, PANEL);
-        f.text(271, 23, "A Sound", INK, 1);
-        f.text(
-            271,
-            37,
-            ["V Off", "V Low", "V Mid", "V High"][self.volume as usize],
-            MUTED,
-            1,
+        for (area, title, value) in [
+            (ROOMS, "Room   ·   T", self.theme.label()),
+            (
+                AMBIENCE,
+                "Sound   ·   A",
+                self.sound.resolve(self.theme).label(),
+            ),
+        ] {
+            f.rounded(area, 7, PANEL);
+            f.label(area.x + 10, area.y + 7, area.w - 20, title, MUTED);
+            f.label(area.x + 10, area.y + 23, area.w - 18, value, INK);
+            for i in 0..4 {
+                f.fill(rect(area.x + area.w - 16 + i, area.y + 10 + i, 1, 1), PINK);
+                f.fill(rect(area.x + area.w - 10 - i, area.y + 10 + i, 1, 1), PINK);
+            }
+        }
+        f.rounded(rect(425, 12, 145, 43), 7, PANEL);
+        f.rounded(rect(430, 17, 39, 33), 6, 0x334047);
+        f.label(
+            434,
+            27,
+            36,
+            if self.volume == 0 { "Play" } else { "Mute" },
+            INK,
         );
-        f.text(472, 23, self.theme.label(), PINK, 1);
-        f.text(472, 37, "T  Browse rooms", MUTED, 1);
+        f.label(476, 17, 52, "Volume", MUTED);
+        f.label(533, 17, 36, &format!("{}%", self.volume), PINK);
+        let width = (VOLUME.w - 1) * self.volume as i32 / 100;
+        f.rounded(rect(VOLUME.x, 37, VOLUME.w, 4), 2, LINE);
+        f.fill(rect(VOLUME.x, 37, width, 4), PINK);
+        f.disc(VOLUME.x + width, 39, 5, INK);
         #[cfg(windows)]
         {
-            f.box_fill(FULLSCREEN_BUTTON, LINE, PANEL);
-            f.text(353, 23, "Fullscreen", INK, 1);
-            f.text(353, 37, "F11  Toggle", MUTED, 1);
+            f.rounded(FULLSCREEN_BUTTON, 7, PANEL);
+            f.label(591, 19, 32, "F11", PINK);
+            f.label(581, 35, 43, "Full size", INK);
         }
-
+        f.fill(rect(14, 61, 612, 1), LINE);
         self.draw_room(f, agents);
         self.draw_roster(f, agents, demo);
         if let Some(message) = error {
@@ -457,7 +503,7 @@ impl View {
             f.text(
                 15,
                 385,
-                "T Rooms   A Sound   S Skin   / Search   F Filter   M Motion",
+                "V   Mute       [  ]   Volume       S   Skin       /   Search       F   Filter       M   Motion",
                 MUTED,
                 1,
             );
@@ -614,11 +660,12 @@ impl View {
     }
 
     fn draw_roster(&mut self, f: &mut Frame, agents: &[Agent], _demo: bool) {
-        f.box_fill(rect(413, 69, 213, 313), LINE, PANEL);
-        f.text(421, 82, &format!("ROSTER {}", agents.len()), INK, 1);
-        f.box_fill(rect(515, 75, 101, 20), LINE, BG);
+        f.rounded(rect(413, 69, 213, 313), 8, PANEL);
+        f.text(421, 82, &format!("Agents   {}", agents.len()), INK, 1);
+        f.rounded(rect(515, 75, 101, 20), 5, 0x334047);
         let label = FILTERS[self.filter].map_or("All", Status::label);
-        f.text(522, 82, &format!("{label} >"), MUTED, 1);
+        f.label(524, 79, 76, label, INK);
+        f.text(603, 82, ">", PINK, 1);
         f.box_fill(
             rect(419, 100, 199, 21),
             if self.searching { PINK } else { LINE },
@@ -633,7 +680,7 @@ impl View {
         } else {
             &self.search
         };
-        f.text(425, 107, &clip(search, 23), MUTED, 1);
+        f.label(425, 105, 186, &clip(search, 23), MUTED);
 
         let mut roster: Vec<_> = agents.iter().filter(|agent| self.matches(agent)).collect();
         roster.sort_by(|a, b| {
@@ -651,14 +698,14 @@ impl View {
             f.fill(
                 rect(419, y, 199, 15),
                 if selected {
-                    0x403649
+                    0x485046
                 } else if row % 2 == 0 {
-                    0x2b2d3c
+                    0x252e37
                 } else {
                     PANEL
                 },
             );
-            f.fill(rect(424, y + 5, 5, 5), agent.status.color());
+            f.disc(426, y + 7, 2, agent.status.color());
             if agent.skin.accent().is_some() {
                 agent.skin.marker(f, 434, y + 4, 1);
             }
@@ -672,9 +719,8 @@ impl View {
             } else {
                 433
             };
-            let status_x = 618 - agent.status.label().len() as i32 * 8;
-            let chars = ((status_x - name_x - 4) / 8) as usize;
-            f.text(name_x, y + 4, &clip(&caption, chars), INK, 1);
+            let status_x = 565;
+            f.label(name_x, y + 2, status_x - name_x - 4, &caption, INK);
             f.text(
                 status_x,
                 y + 4,
@@ -697,8 +743,8 @@ impl View {
                 1,
             );
         }
-        f.box_fill(rect(419, 310, 35, 17), LINE, BG);
-        f.box_fill(rect(584, 310, 34, 17), LINE, BG);
+        f.rounded(rect(419, 310, 35, 17), 5, 0x334047);
+        f.rounded(rect(584, 310, 34, 17), 5, 0x334047);
         f.text(432, 315, "<", if self.page > 0 { INK } else { MUTED }, 1);
         f.text(
             597,
@@ -712,13 +758,13 @@ impl View {
             1,
         );
         f.text(
-            469,
+            500,
             315,
             &format!("{} / {}", self.page + 1, self.pages),
             MUTED,
             1,
         );
-        f.fill(rect(419, 332, 199, 35), BG);
+        f.rounded(rect(419, 332, 199, 34), 5, BG);
 
         if let Some(agent) = agents.iter().find(|a| self.is_selected(a)) {
             let headline = if let Some(parent) = &agent.parent {
@@ -744,12 +790,25 @@ impl View {
             #[cfg(windows)]
             if !_demo {
                 f.box_fill(LINK_BUTTON, LINE, BG);
-                f.text(561, 370, "L Link", MUTED, 1);
+                f.label(
+                    560,
+                    367,
+                    56,
+                    if self.selected_linked {
+                        "Linked · L"
+                    } else {
+                        "Link · L"
+                    },
+                    if self.selected_linked {
+                        0x8fdbc2
+                    } else {
+                        MUTED
+                    },
+                );
             }
             f.text(425, 370, &format!("S {} >", agent.skin.label()), PINK, 1);
         } else {
-            f.text(425, 336, "Select an agent", MUTED, 1);
-            f.text(425, 349, "Click a row or sprite", MUTED, 1);
+            f.label(426, 342, 185, "Select an agent for details", MUTED);
         }
     }
 }
@@ -909,6 +968,7 @@ pub fn desktop(
     let mut agents = Vec::new();
     let mut discovered = Discovery::local();
     let mut previous_mouse = false;
+    let mut dragging = false;
     let mut read_at = Instant::now();
     let mut loaded_demo = false;
     let mut issue = None;
@@ -939,7 +999,10 @@ pub fn desktop(
             }
         }
         let mouse = window.get_mouse_down(MouseButton::Left);
-        if mouse && !previous_mouse {
+        if !mouse {
+            dragging = false;
+        }
+        if mouse && (!previous_mouse || dragging) {
             #[cfg(windows)]
             let cursor = window
                 .get_unscaled_mouse_pos(MouseMode::Discard)
@@ -949,57 +1012,80 @@ pub fn desktop(
                 .get_mouse_pos(MouseMode::Discard)
                 .map(|(x, y)| (x as i32 / scale as i32, y as i32 / scale as i32));
             if let Some((x, y)) = cursor {
-                #[cfg(windows)]
-                if FULLSCREEN_BUTTON.hit(x, y) {
-                    window_issue =
-                        (!fullscreen.toggle(&window)).then_some("Could not change fullscreen mode");
-                    previous_mouse = mouse;
-                    continue;
-                }
-                #[cfg(windows)]
-                if demo.is_none() {
-                    if LINK_BUTTON.hit(x, y) {
-                        if let Some(id) = view.selected.as_deref() {
-                            terminals.begin_link(
-                                agents
-                                    .iter()
-                                    .find(|agent| agent.id == id)
-                                    .and_then(|agent| agent.session.as_deref())
-                                    .unwrap_or(id),
-                            );
-                        }
-                    } else if let Some(id) = view.target_at(x, y) {
-                        let now = Instant::now();
-                        if last_click.as_ref().is_some_and(|(previous, when)| {
-                            previous == id
-                                && now.duration_since(*when) <= Duration::from_millis(500)
-                        }) {
-                            last_click = None;
-                            if let Some(agent) = agents.iter().find(|agent| agent.id == id) {
-                                terminal_message = terminals
-                                    .focus(
-                                        agent.session.as_deref().unwrap_or(id),
-                                        &agent.name,
-                                        &discovered,
-                                    )
-                                    .err()
-                                    .map(|message| (message.into(), now + Duration::from_secs(10)));
+                if dragging || VOLUME.hit(x, y) {
+                    dragging = true;
+                    view.searching = false;
+                    view.drag_volume(x);
+                } else {
+                    #[cfg(windows)]
+                    if FULLSCREEN_BUTTON.hit(x, y) {
+                        window_issue = (!fullscreen.toggle(&window))
+                            .then_some("Could not change fullscreen mode");
+                        previous_mouse = mouse;
+                        continue;
+                    }
+                    #[cfg(windows)]
+                    if demo.is_none() {
+                        if LINK_BUTTON.hit(x, y) {
+                            if let Some(id) = view.selected.as_deref() {
+                                terminals.begin_link(
+                                    agents
+                                        .iter()
+                                        .find(|agent| agent.id == id)
+                                        .map(|agent| terminal_owner(agent, &agents))
+                                        .map(|owner| owner.session.as_deref().unwrap_or(&owner.id))
+                                        .unwrap_or(id),
+                                );
+                            }
+                        } else if let Some(id) = view.target_at(x, y) {
+                            let now = Instant::now();
+                            if last_click.as_ref().is_some_and(|(previous, when)| {
+                                previous == id
+                                    && now.duration_since(*when) <= Duration::from_millis(500)
+                            }) {
+                                last_click = None;
+                                if let Some(agent) = agents.iter().find(|agent| agent.id == id) {
+                                    let agent = terminal_owner(agent, &agents);
+                                    let unique_name = agents
+                                        .iter()
+                                        .filter(|other| {
+                                            other.parent.is_none()
+                                                && other.status != Status::Closed
+                                                && crate::tab_title::matches(
+                                                    &other.name,
+                                                    &agent.name,
+                                                )
+                                        })
+                                        .take(2)
+                                        .count()
+                                        == 1;
+                                    terminal_message = terminals
+                                        .focus(
+                                            agent.session.as_deref().unwrap_or(id),
+                                            if unique_name { &agent.name } else { "" },
+                                            &discovered,
+                                        )
+                                        .err()
+                                        .map(|message| {
+                                            (message.into(), now + Duration::from_secs(10))
+                                        });
+                                }
+                            } else {
+                                last_click = Some((id.into(), now));
                             }
                         } else {
-                            last_click = Some((id.into(), now));
+                            last_click = None;
                         }
-                    } else {
-                        last_click = None;
                     }
-                }
-                if SKIN_BUTTON.hit(x, y) {
-                    view.searching = false;
-                    skin_issue = view
-                        .cycle_skin(&mut agents, dir, demo.is_some())
-                        .err()
-                        .map(|error| format!("Skin: {error}"));
-                } else {
-                    view.click(x, y);
+                    if SKIN_BUTTON.hit(x, y) {
+                        view.searching = false;
+                        skin_issue = view
+                            .cycle_skin(&mut agents, dir, demo.is_some())
+                            .err()
+                            .map(|error| format!("Skin: {error}"));
+                    } else {
+                        view.click(x, y);
+                    }
                 }
             }
         }
@@ -1090,7 +1176,8 @@ pub fn desktop(
                                 agents
                                     .iter()
                                     .find(|agent| agent.id == id)
-                                    .and_then(|agent| agent.session.as_deref())
+                                    .map(|agent| terminal_owner(agent, &agents))
+                                    .map(|owner| owner.session.as_deref().unwrap_or(&owner.id))
                                     .unwrap_or(id),
                             );
                         }
@@ -1120,7 +1207,7 @@ pub fn desktop(
             terminal_message = Some((message, Instant::now() + Duration::from_secs(6)));
         }
         let track = view.sound.resolve(view.theme);
-        if last_sound != (track, view.volume) {
+        if !dragging && last_sound != (track, view.volume) {
             sound_problem = if sound.sync(track, view.volume) {
                 None
             } else {
@@ -1143,6 +1230,16 @@ pub fn desktop(
                     .map(|(message, _)| message.as_str())
             })
             .or(draw_issue);
+        #[cfg(windows)]
+        {
+            view.selected_linked = agents
+                .iter()
+                .find(|a| view.is_selected(a))
+                .is_some_and(|a| {
+                    let owner = terminal_owner(a, &agents);
+                    terminals.linked(owner.session.as_deref().unwrap_or(&owner.id))
+                });
+        }
         view.draw(&mut f, &agents, demo.is_some(), draw_issue);
         window.update_with_buffer(&f.pixels, WIDTH * scale, HEIGHT * scale)?;
     }
@@ -1171,18 +1268,37 @@ mod tests {
         view.click(row.x + 1, row.y + 1);
         assert_eq!(view.sound, Preset::Rain);
         view.change_volume(true);
-        assert_eq!(view.volume, 2);
+        assert_eq!(view.volume, 40);
         view.toggle_sound();
         assert_eq!(view.volume, 0);
         view.toggle_sound();
-        assert_eq!(view.volume, 2);
+        assert_eq!(view.volume, 40);
         view.click(ROOMS.x + 1, ROOMS.y + 1);
         let index = Theme::Reef.index();
         let room = room_picker::card(index);
         view.click(room.x + 1, room.y + 1);
         assert!(view.theme == Theme::Reef);
         assert_eq!(view.sound.resolve(view.theme), Preset::Rain);
-        assert_eq!(view.volume, 2);
+        assert_eq!(view.volume, 40);
+    }
+
+    #[test]
+    fn child_uses_parent_terminal() {
+        let mut agents = model::demo(2);
+        agents[1].parent = Some(agents[0].id.clone());
+        assert_eq!(terminal_owner(&agents[1], &agents).id, agents[0].id);
+    }
+    #[test]
+    fn slider_clamps_and_restores_last_nonzero_value() {
+        let mut view = View::new(Theme::Reef, true);
+        view.drag_volume(VOLUME.x + 44);
+        assert_eq!(view.volume, 50);
+        view.drag_volume(999);
+        assert_eq!(view.volume, 100);
+        view.drag_volume(-5);
+        assert_eq!(view.volume, 0);
+        view.click(MUTE.x + 1, MUTE.y + 1);
+        assert_eq!(view.volume, 100);
     }
 
     #[test]

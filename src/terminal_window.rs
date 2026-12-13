@@ -71,6 +71,7 @@ pub struct Terminals {
     history: History,
     submissions: Vec<(u64, String)>,
     next_sample: Option<Instant>,
+    next_inventory: Option<Instant>,
     warp_layout: Option<(PathBuf, SystemTime, Vec<Tab>)>,
     saved: HashMap<String, SavedLink>,
     save_path: Option<PathBuf>,
@@ -184,6 +185,98 @@ impl Terminals {
         Some(())
     }
 
+    pub fn linked(&self, id: &str) -> bool {
+        self.linked.contains_key(id)
+    }
+
+    fn match_open_tabs(&mut self, agents: &[Agent]) -> bool {
+        let sessions: Vec<_> = agents
+            .iter()
+            .filter(|a| a.parent.is_none() && a.status != model::Status::Closed)
+            .collect();
+        if sessions.is_empty() {
+            return false;
+        }
+        let windows = terminals();
+        let mut inventory = Vec::new();
+        let warp = if windows.iter().any(|w| w.host == Host::Warp) {
+            let Some(tabs) = warp_database().and_then(|path| warp_tabs::read(&path)) else {
+                return false;
+            };
+            tabs
+        } else {
+            Vec::new()
+        };
+        for &target in &windows {
+            match target.host {
+                Host::WindowsTerminal => {
+                    let Some(tabs) = windows_tabs::inventory(target.window) else {
+                        return false;
+                    };
+                    for (name, id) in tabs {
+                        inventory.push((
+                            name,
+                            Binding {
+                                target,
+                                tab: TabLink::Accessible(id),
+                            },
+                        ));
+                    }
+                }
+                Host::Warp => {
+                    for tab in warp
+                        .iter()
+                        .filter(|tab| in_warp_window(tab, target, &warp, &windows))
+                    {
+                        if !tab.identity.is_empty() {
+                            inventory.push((
+                                tab.title.clone(),
+                                Binding {
+                                    target,
+                                    tab: TabLink::Warp(tab.identity.clone()),
+                                },
+                            ));
+                        }
+                    }
+                }
+                Host::Console => inventory.push((
+                    window_label(target.window, GetWindowTextW),
+                    Binding {
+                        target,
+                        tab: TabLink::Window,
+                    },
+                )),
+            }
+        }
+        // Expire stale automatic targets so a reopened tab can be learned again.
+        self.automatic.retain(|id| {
+            let exists = self
+                .linked
+                .get(id)
+                .is_some_and(|binding| inventory.iter().any(|(_, other)| other == binding));
+            if !exists {
+                self.linked.remove(id);
+                self.observed.forget(id);
+            }
+            exists
+        });
+        let names: Vec<_> = sessions.iter().map(|a| a.name.as_str()).collect();
+        let titles: Vec<_> = inventory.iter().map(|(name, _)| name.as_str()).collect();
+        let mut learned = false;
+        for (i, j) in crate::tab_title::one_to_one(&names, &titles) {
+            let agent = sessions[i];
+            let id = agent.session.as_deref().unwrap_or(&agent.id);
+            let binding = &inventory[j].1;
+            if self.linked.contains_key(id) || self.linked.values().any(|other| other == binding) {
+                continue;
+            }
+            self.linked.insert(id.into(), binding.clone());
+            self.automatic.insert(id.into());
+            learned = true;
+        }
+        learned
+    }
+
     pub fn observe(&mut self, discovered: &Discovery, agents: &[Agent]) -> Option<String> {
         let now = Instant::now();
         if self.next_sample.is_some_and(|next| now < next) {
@@ -213,12 +306,24 @@ impl Terminals {
             .extend(self.history.changes(discovered.prompt_history()));
         let now = model::now();
         let mut learned = false;
+        if self
+            .next_inventory
+            .is_none_or(|deadline| Instant::now() >= deadline)
+        {
+            self.next_inventory = Some(Instant::now() + Duration::from_secs(6));
+            learned = self.match_open_tabs(agents);
+        }
+        self.submissions.sort_unstable();
+        self.submissions.dedup();
         for (submitted, id) in std::mem::take(&mut self.submissions) {
-            if submitted > sampled && submitted <= now.saturating_add(1_000) {
+            if now.saturating_sub(submitted) > 6000 || submitted > now.saturating_add(1000) {
+                continue;
+            }
+            if submitted > sampled || !available(&id) {
                 self.submissions.push((submitted, id));
                 continue;
             }
-            if !available(&id) || self.linked.contains_key(&id) {
+            if self.linked.contains_key(&id) {
                 continue;
             }
             let Some(binding) = self.observed.observe(&id, submitted) else {
@@ -320,13 +425,14 @@ impl Terminals {
         let remembered = || {
             binding.and_then(|link| resolve(name, Some(link)).map(|hit| (hit, Some(link), name)))
         };
-        let named = || resolve(name, None).map(|hit| (hit, None, name));
-        let console;
-        let resolved = if self.automatic.contains(id) {
-            named().or_else(remembered)
-        } else {
-            remembered().or_else(named)
+        let named = || {
+            crate::tab_title::distinctive(name)
+                .then(|| resolve(name, None))
+                .flatten()
+                .map(|hit| (hit, None, name))
         };
+        let console;
+        let resolved = remembered().or_else(named);
         let ((target, slot), binding, name) = match resolved {
             Some(result) => result,
             None => {
