@@ -3,10 +3,11 @@ use crate::{
     atmosphere::{Playback, Preset},
     discovery::Discovery,
     model::{self, Agent, Status},
+    paint,
     room_picker::{self, Picker},
     skins,
 };
-use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Scale, Window, WindowOptions};
+use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
 use std::{
     collections::HashMap,
     error::Error,
@@ -164,6 +165,7 @@ pub struct View {
     sound_cursor: Option<usize>,
     volume: u8,
     last_volume: u8,
+    gallery: paint::Gallery,
     scenery: Option<(Theme, Frame)>,
 }
 
@@ -187,6 +189,7 @@ impl View {
             sound_cursor: None,
             volume: 0,
             last_volume: 1,
+            gallery: paint::Gallery::default(),
             scenery: None,
         }
     }
@@ -366,6 +369,13 @@ impl View {
             self.picker.draw(frame, self.theme);
             return;
         }
+        if let Some(bytes) = paint::background(self.theme) {
+            self.scenery = None;
+            self.gallery.draw(frame, self.theme, bytes);
+            self.draw_agents(frame, agents);
+            return;
+        }
+        self.gallery = paint::Gallery::default();
         let (theme, room) = self.scenery.get_or_insert_with(|| {
             let mut room = Frame::new();
             art::room_background(&mut room, self.theme);
@@ -379,7 +389,18 @@ impl View {
         }
         for y in 69..374 {
             let start = y * WIDTH + 14;
-            frame.pixels[start..start + 390].copy_from_slice(&room.pixels[start..start + 390]);
+            if frame.scale == 1 {
+                frame.pixels[start..start + 390].copy_from_slice(&room.pixels[start..start + 390]);
+            } else {
+                let dst = (y * 2 * WIDTH + 14) * 2;
+                for (pair, color) in frame.pixels[dst..dst + 780]
+                    .chunks_exact_mut(2)
+                    .zip(&room.pixels[start..start + 390])
+                {
+                    pair.fill(*color);
+                }
+                frame.pixels.copy_within(dst..dst + 780, dst + WIDTH * 2);
+            }
         }
         if !self.still {
             crate::rooms::air(frame, self.theme, self.started.elapsed().as_millis());
@@ -453,40 +474,63 @@ impl View {
         let mut display = Vec::new();
         self.hit_sprites.clear();
 
+        let painted = paint::background(self.theme).is_some();
         for (zone, group) in groups.into_iter().enumerate() {
             let r = ZONES[zone];
-            let seats = SEATS[zone];
+            let seats = if painted {
+                paint::CAPACITY[zone]
+            } else {
+                SEATS[zone]
+            };
             let mut visible: Vec<_> = group.iter().copied().take(seats).collect();
             if let Some(selected) = group.iter().skip(seats).find(|a| self.is_selected(a)) {
                 visible[seats - 1] = selected;
             }
             let count = group.len();
-            let total = count.to_string();
-            f.fill(rect(r.x, r.y + 1, r.w, 13), 0x332e38);
-            if let Some(status) = FILTERS
-                .iter()
-                .flatten()
-                .find(|status| status.zone() == zone)
-            {
-                f.fill(rect(r.x, r.y + 14, r.w, 2), status.color());
+
+            if painted {
+                let status = FILTERS.iter().flatten().find(|s| s.zone() == zone).unwrap();
+                let x = 15 + zone as i32 % 4 * 97;
+                let y = 349 + zone as i32 / 4 * 13;
+                f.text(
+                    x,
+                    y,
+                    &format!("{} {}", status.label(), count),
+                    status.color(),
+                    1,
+                );
+            } else {
+                f.fill(rect(r.x, r.y + 1, r.w, 13), 0x332e38);
+                if let Some(status) = FILTERS
+                    .iter()
+                    .flatten()
+                    .find(|status| status.zone() == zone)
+                {
+                    f.fill(rect(r.x, r.y + 14, r.w, 2), status.color());
+                }
+                let total = count.to_string();
+                let label_budget = ((r.w - 7) / 8) as usize - total.len();
+                f.text(
+                    r.x + 2,
+                    r.y + 4,
+                    &clip(self.theme.zones()[zone], label_budget),
+                    INK,
+                    1,
+                );
+                f.text(
+                    r.x + r.w - 2 - total.len() as i32 * 8,
+                    r.y + 4,
+                    &total,
+                    INK,
+                    1,
+                );
             }
-            let label_budget = ((r.w - 7) / 8) as usize - total.len();
-            f.text(
-                r.x + 2,
-                r.y + 4,
-                &clip(self.theme.zones()[zone], label_budget),
-                INK,
-                1,
-            );
-            f.text(
-                r.x + r.w - 2 - total.len() as i32 * 8,
-                r.y + 4,
-                &total,
-                INK,
-                1,
-            );
             for (seat, agent) in visible.into_iter().enumerate() {
-                let end = location(zone, seat);
+                let end = if painted {
+                    paint::seat(zone, seat)
+                } else {
+                    location(zone, seat)
+                };
                 let motion = match old_motions.get(&agent.id) {
                     _ if self.still => Motion::new(end, end, now),
                     Some(old) if old.end() == end => *old,
@@ -511,6 +555,22 @@ impl View {
         // Keep status labels and settled sprites readable during crossing animations.
         display.sort_by_key(|&(_, y, _, agent, moving)| (moving, !self.is_selected(agent), y));
         for (x, y, step, agent, moving) in display {
+            if painted {
+                let bounds = rect(x - 16, y - 17, 34, 34);
+                if moving
+                    && self
+                        .hit_sprites
+                        .iter()
+                        .any(|(other, _)| other.overlaps(bounds))
+                {
+                    continue;
+                }
+                let selected = self.is_selected(agent);
+                self.gallery
+                    .agent(f, self.theme, agent, (x, y), selected, step);
+                self.hit_sprites.push((bounds, agent.id.clone()));
+                continue;
+            }
             let bounds = sprite_bounds(x, y);
             if moving
                 && (ZONES
@@ -806,12 +866,12 @@ pub fn desktop(
     compact: bool,
     still: bool,
 ) -> Result<(), Box<dyn Error>> {
+    let scale = if compact { 1 } else { 2 };
     let mut window = Window::new(
         "Agent Atrium",
-        WIDTH,
-        HEIGHT,
+        WIDTH * scale,
+        HEIGHT * scale,
         WindowOptions {
-            scale: if compact { Scale::X1 } else { Scale::X2 },
             #[cfg(windows)]
             resize: true,
             #[cfg(windows)]
@@ -833,7 +893,7 @@ pub fn desktop(
         }
     }
     window.set_target_fps(12);
-    let mut f = Frame::new();
+    let mut f = Frame::scaled(scale);
     let mut view = View::new(theme, still);
     let mut sound = Playback::default();
     let mut last_sound = (Preset::Room.resolve(theme), 0);
@@ -887,7 +947,7 @@ pub fn desktop(
             #[cfg(not(windows))]
             let cursor = window
                 .get_mouse_pos(MouseMode::Discard)
-                .map(|(x, y)| (x as i32, y as i32));
+                .map(|(x, y)| (x as i32 / scale as i32, y as i32 / scale as i32));
             if let Some((x, y)) = cursor {
                 #[cfg(windows)]
                 if FULLSCREEN_BUTTON.hit(x, y) {
@@ -1084,7 +1144,7 @@ pub fn desktop(
             })
             .or(draw_issue);
         view.draw(&mut f, &agents, demo.is_some(), draw_issue);
-        window.update_with_buffer(&f.pixels, WIDTH, HEIGHT)?;
+        window.update_with_buffer(&f.pixels, WIDTH * scale, HEIGHT * scale)?;
     }
     Ok(())
 }
@@ -1255,5 +1315,42 @@ mod tests {
         view.search = "aki".into();
         view.draw(&mut f, &agents, true, None);
         assert_eq!(view.rows.len(), 4);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod memory {
+    use super::*;
+
+    #[test]
+    #[ignore = "Run separately in a release build to measure renderer RSS"]
+    fn repeated_room_switches() {
+        let count = std::env::var("BENCH_AGENTS")
+            .unwrap_or("50".into())
+            .parse()
+            .unwrap();
+        let scale = std::env::var("BENCH_SCALE")
+            .unwrap_or("2".into())
+            .parse()
+            .unwrap();
+        let agents = model::demo(count);
+        let mut view = View::new(Theme::Dojo, false);
+        let mut frame = Frame::scaled(scale);
+        for cycle in 0..=30 {
+            for theme in [Theme::Reef, Theme::Ember, Theme::Dojo] {
+                view.theme = theme;
+                view.draw(&mut frame, &agents, true, None);
+                std::hint::black_box(&frame.pixels);
+            }
+            if [0, 10, 20, 30].contains(&cycle) {
+                let info = std::fs::read_to_string("/proc/self/status").unwrap();
+                for line in info
+                    .lines()
+                    .filter(|l| l.starts_with("VmRSS:") || l.starts_with("VmHWM:"))
+                {
+                    println!("{count} agents scale {scale} cycle {cycle} {line}");
+                }
+            }
+        }
     }
 }

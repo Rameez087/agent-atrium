@@ -23,6 +23,12 @@ The separate command-line executable is available as `%LOCALAPPDATA%\Programs\Ag
 
 Setup is currently unsigned. Windows SmartScreen may warn about unfamiliar downloads. Published builds include a SHA-256 checksum alongside the installer.
 
+## Illustrated rooms in 0.6.0
+
+Press **T** and choose Sakura Dojo, Axolotl Lagoon or Ember Keep. The three rooms share six illustrated companions. **S** cycles appearances for a selected agent. The status strip counts the whole roster. Up to 29 characters fit in an illustrated room, and selecting an overflow row brings that agent into view. A question mark signals input, an exclamation mark signals approval, and an X signals failure.
+
+The normal desktop renders at 1280×800. Start with `open --compact` for a 640×400 buffer and a smaller backdrop. The artwork uses a single decoded room cache. To reproduce the headless Linux renderer stress test, run `cargo test --release --lib --locked repeated_room_switches -- --ignored --nocapture`. Set BENCH_SCALE to 1 or 2 and BENCH_AGENTS to 50 or 500.
+
 ## Rooms and ambience
 
 Press **T** or click the room name to open the eleven-room gallery beside the agent roster. Use the arrow keys to move, **Enter** to select, and **Esc** to close the gallery. All rooms share the same status areas and agent roster, with a different environment, cast, and soundscape.
@@ -126,7 +132,7 @@ Open [http://127.0.0.1:8765](http://127.0.0.1:8765) for a read-only view with ro
 
 ## Rendering and verification
 
-The desktop uses a 640×400 software framebuffer (about 1 MiB of pixel storage), built-in pixel drawing, and a 12 FPS cap. The operating system scales the window. On Linux x86-64, the release build used about 8 MiB of resident memory with 50 demo agents in a 1280×800 Xvfb window. This measured the app process and excluded Xvfb and the terminal agents. Footprints vary by operating system.
+The desktop uses a software framebuffer (about 1 MiB compact or 4 MiB normal) and a 12 FPS cap. The operating system scales the window. On Linux x86-64, the older 0.5.0 release build used about 8 MiB of resident memory with 50 demo agents in a 1280×800 Xvfb window. This measured the app process and excluded Xvfb and the terminal agents. Footprints vary by operating system.
 
 ```sh
 cargo test --locked

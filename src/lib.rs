@@ -12,6 +12,7 @@ mod fullscreen;
 mod habitat;
 mod integration;
 mod model;
+mod paint;
 mod room_picker;
 mod rooms;
 mod skins;
@@ -179,7 +180,11 @@ fn entry(action: Option<Action>) -> Result<i32, Box<dyn Error>> {
             demo,
         } => {
             let agents = board::source(&dir, demo, &mut discovery::Discovery::local())?;
-            let mut frame = art::Frame::new();
+            let mut frame = art::Frame::scaled(if paint::background(theme).is_some() {
+                2
+            } else {
+                1
+            });
             board::View::new(theme, true).draw(&mut frame, &agents, demo.is_some(), None);
             let file = std::fs::File::create(output)?;
             frame.png(std::io::BufWriter::new(file))?;

@@ -108,13 +108,18 @@ impl Rect {
 }
 
 pub struct Frame {
+    pub scale: usize,
     pub pixels: Vec<u32>,
 }
 
 impl Frame {
     pub fn new() -> Self {
+        Self::scaled(1)
+    }
+    pub fn scaled(scale: usize) -> Self {
         Self {
-            pixels: vec![BG; WIDTH * HEIGHT],
+            scale,
+            pixels: vec![BG; WIDTH * HEIGHT * scale * scale],
         }
     }
     pub fn fill(&mut self, r: Rect, color: u32) {
@@ -125,8 +130,9 @@ impl Frame {
         if left >= right {
             return;
         }
-        for row in top..bottom {
-            self.pixels[row * WIDTH + left..row * WIDTH + right].fill(color);
+        let s = self.scale;
+        for row in top * s..bottom * s {
+            self.pixels[(row * WIDTH + left) * s..(row * WIDTH + right) * s].fill(color);
         }
     }
 
@@ -156,7 +162,11 @@ impl Frame {
     }
 
     pub fn png(&self, writer: impl Write) -> Result<(), png::EncodingError> {
-        let mut encoder = png::Encoder::new(writer, WIDTH as u32, HEIGHT as u32);
+        let mut encoder = png::Encoder::new(
+            writer,
+            (WIDTH * self.scale) as u32,
+            (HEIGHT * self.scale) as u32,
+        );
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         let bytes: Vec<u8> = self

@@ -272,7 +272,7 @@ impl Playback {
             unsafe {
                 play(std::ptr::null(), 0);
             }
-            self.memory.clear();
+            self.memory = Vec::new();
         }
         #[cfg(not(windows))]
         {

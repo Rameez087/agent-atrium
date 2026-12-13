@@ -2,6 +2,9 @@ name: Agent Atrium Windows release
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
 
 permissions:
   contents: write
@@ -12,6 +15,7 @@ concurrency:
 
 jobs:
   installer:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release Agent Atrium ')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +82,7 @@ jobs:
           $notes = @'
           Download the Windows x64 Setup executable and install Agent Atrium once. Open Agent Atrium from the Start menu.
 
-          Press T to browse ten original rooms. Press V to toggle room ambience. The Windows installer opens Agent Atrium from the Start menu.
+          Press T for illustrated Sakura Dojo, Axolotl Lagoon and Ember Keep. Press A to choose a sound and V to mute. The app loads one backdrop at a time. Use the CLI with open --compact for the smallest framebuffer.
 
           Setup is currently unsigned. Windows SmartScreen may show a warning. The SHA-256 checksum is attached.
           '@

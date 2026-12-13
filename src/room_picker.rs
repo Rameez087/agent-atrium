@@ -50,8 +50,12 @@ impl Picker {
             let mut scene = Frame::new();
             for theme in Theme::ALL {
                 scene.pixels.fill(BG);
-                room_background(&mut scene, theme);
-                crate::rooms::landmarks(&mut scene, theme);
+                if let Some(bytes) = crate::paint::background(theme) {
+                    crate::paint::Gallery::default().draw(&mut scene, theme, bytes);
+                } else {
+                    room_background(&mut scene, theme);
+                    crate::rooms::landmarks(&mut scene, theme);
+                }
                 let mut preview = Vec::with_capacity(THUMB_W * THUMB_H);
                 for row in 0..THUMB_H {
                     for column in 0..THUMB_W {
@@ -78,9 +82,12 @@ impl Picker {
             };
             frame.box_fill(area, border, if focus { 0x383144 } else { PANEL });
             for row in 0..THUMB_H {
-                let start = (area.y as usize + 6 + row) * WIDTH + area.x as usize + 5;
-                frame.pixels[start..start + THUMB_W]
-                    .copy_from_slice(&self.previews[index][row * THUMB_W..(row + 1) * THUMB_W]);
+                for col in 0..THUMB_W {
+                    frame.fill(
+                        rect(area.x + 5 + col as i32, area.y + 6 + row as i32, 1, 1),
+                        self.previews[index][row * THUMB_W + col],
+                    );
+                }
             }
             frame.text(area.x + 59, area.y + 10, theme.label(), INK, 1);
             if theme == active {
