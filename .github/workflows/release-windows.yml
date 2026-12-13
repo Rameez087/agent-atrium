@@ -82,7 +82,7 @@ jobs:
           $notes = @'
           Download the Windows x64 Setup executable and install Agent Atrium once. Open Agent Atrium from the Start menu.
 
-          New desktop controls, a draggable volume bar and improved automatic tab linking. Click Play or Mute, drag to set volume, or use the bracket keys. Select a session to check its link status. Windows checks open tabs for unique matching titles and learns from repeated submissions when names differ.
+          The desktop room now has eight labeled state sections with counts. Click a heading to filter the roster and click it again to reset. Hover over a character or row for details. Illustrated rooms show character nameplates. Recognized Claude tools show activity such as editing files or running commands without exposing their arguments.
 
           Setup is currently unsigned. Windows SmartScreen may show a warning. The SHA-256 checksum is attached.
           '@

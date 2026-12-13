@@ -64,25 +64,6 @@ impl Theme {
     pub fn sound(self) -> &'static str {
         crate::atmosphere::Preset::Room.resolve(self).label()
     }
-
-    pub fn zones(self) -> [&'static str; Status::COUNT] {
-        let (work, input) = [
-            ("Study Desks", "Tea: Input"),
-            ("Work Desks", "Cafe Input"),
-            ("Log Circle", "Input"),
-            ("Rock Shelves", "Input"),
-            ("Main Perches", "Input"),
-            ("Reading", "Tea: Input"),
-            ("Booths", "Cafe Input"),
-            ("Lab Benches", "Input"),
-            ("Workbenches", "Input"),
-            ("Field Desks", "Input"),
-            ("Map Tables", "Input"),
-        ][self.index()];
-        [
-            work, input, "Idle", "Done", "Approval", "Failed", "Stopped", "Closed",
-        ]
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

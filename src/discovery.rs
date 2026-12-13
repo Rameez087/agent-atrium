@@ -371,11 +371,14 @@ fn activity(event: &Value) -> Option<(Status, &'static str)> {
             }) {
                 return Some((Waiting, "Check the question in the original terminal"));
             }
-            if message["content"]
+            if let Some(tool) = message["content"]
                 .as_array()
-                .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_use"))
+                .and_then(|blocks| blocks.iter().rev().find(|b| b["type"] == "tool_use"))
             {
-                return Some((Working, "Claude is using a tool"));
+                return Some((
+                    Working,
+                    model::tool_activity(tool["name"].as_str().unwrap_or_default()),
+                ));
             }
             if matches!(
                 message["stop_reason"].as_str(),
@@ -394,6 +397,17 @@ fn activity(event: &Value) -> Option<(Status, &'static str)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shows_tool_activity_without_arguments() {
+        for (name, expected) in [
+            ("Edit", "Editing a file"),
+            ("Bash", "Running a command"),
+            ("private_name", "Using a tool"),
+        ] {
+            let event = serde_json::json!({"type":"assistant","message":{"content":[{"type":"tool_use","name":name,"input":{"path":"PRIVATE"}}]}});
+            assert_eq!(activity(&event), Some((Status::Working, expected)));
+        }
+    }
     use super::*;
     use std::io::Write;
 

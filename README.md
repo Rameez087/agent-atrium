@@ -39,6 +39,8 @@ Ember Keep is an original dark-fantasy hall with a glowing fire pit, cloaked cha
 
 [View the other ten rooms](screenshots/rooms.png)
 
+Click a state heading in the desktop room to filter the roster, then click it again to reset. Counts include agents beyond the visible seats. Hover over a character or roster row for the longer name and activity. Illustrated rooms also show short nameplates. Activity uses the latest available event, with generic descriptions for unknown tools.
+
 Sound starts off. Click or drag the volume bar and release to apply the percentage. The bracket keys adjust by five points. Play and Mute remember the last nonzero level. Press **A** or click **Sound**, then choose **Follow room**, **Campfire**, **Window rain**, **Wind**, **Forest birds**, **Running water**, **Room tone**, **Lo-fi**, **Fire + lo-fi**, or **Rain + lo-fi**. A fixed preset keeps playing when you change rooms. Press **V** to mute or unmute and use **[** and **]** to adjust the level. The local browser dashboard also has a sound picker and volume slider.
 
 Recordings and music are bundled offline under CC0. See [Audio credits](assets/audio/CREDITS.md). Windows plays audio natively, and Linux and macOS desktop playback use FFplay when installed.

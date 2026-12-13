@@ -154,22 +154,46 @@ impl Gallery {
     }
 }
 
-// Positions are in logical scene coordinates, separated by at least 35 units.
-pub const CAPACITY: [usize; 8] = [8, 4, 4, 3, 3, 3, 2, 2];
+// Keep one continuous landscape behind the eight labeled seating areas.
+pub const AREAS: [crate::art::Rect; 8] = [
+    rect(122, 115, 164, 157),
+    rect(291, 102, 109, 110),
+    rect(18, 232, 99, 110),
+    rect(122, 277, 164, 65),
+    rect(291, 217, 109, 60),
+    rect(291, 282, 109, 60),
+    rect(18, 102, 99, 60),
+    rect(18, 167, 99, 60),
+];
+pub const CAPACITY: [usize; 8] = [9, 4, 4, 3, 2, 2, 2, 2];
 pub fn seat(zone: usize, n: usize) -> (i32, i32) {
+    let area = AREAS[zone];
+    let cols = if area.w > 110 { 3 } else { 2 };
+    let rows = CAPACITY[zone] as i32 / cols;
     let i = n as i32;
-    match zone {
-        0 => (154 + i % 4 * 37, 186 + i / 4 * 77),
-        1 => (334 + i % 2 * 39, 170 + i / 2 * 37),
-        2 => (46 + i % 2 * 39, 254 + i / 2 * 38),
-        3 => (168 + i * 39, 315),
-        4 => (310 + i * 37, 249),
-        5 => (310 + i * 37, 307),
-        6 => (49 + i * 39, 158),
-        _ => (49 + i * 39, 201),
-    }
+    (
+        area.x + (2 * (i % cols) + 1) * area.w / (2 * cols),
+        area.y + 16 + (2 * (i / cols) + 1) * (area.h - 16) / (2 * rows) - 5,
+    )
 }
 
+pub fn section(f: &mut Frame, status: Status, count: usize, active: bool) {
+    let r = AREAS[status.zone()];
+    let color = status.color();
+    let line = if active { 0xffffff } else { color };
+    f.fill(rect(r.x, r.y + 14, 1, r.h - 14), line);
+    f.fill(rect(r.x + r.w - 1, r.y + 14, 1, r.h - 14), line);
+    f.fill(rect(r.x, r.y + r.h - 1, r.w, 1), line);
+    let (bg, fg) = if active { (color, BG) } else { (BG, color) };
+    f.rounded(rect(r.x, r.y, r.w, 16), 4, bg);
+    let title = match status {
+        Status::Waiting => "Needs input",
+        Status::Approval => "Approval",
+        _ => status.label(),
+    };
+    f.label(r.x + 5, r.y + 2, r.w - 34, title, fg);
+    f.label(r.x + r.w - 25, r.y + 2, 25, &count.to_string(), fg);
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,7 +203,14 @@ mod tests {
         for (zone, count) in CAPACITY.iter().enumerate() {
             for i in 0..*count {
                 let (x, y) = seat(zone, i);
-                let r = rect(x - 16, y - 17, 34, 34);
+                let area = AREAS[zone];
+                assert!(!AREAS[..zone].iter().any(|a| a.overlaps(area)));
+                let r = rect(x - 23, y - 17, 46, 43);
+                assert!(
+                    area.hit(r.x, r.y)
+                        && r.y >= area.y + 16
+                        && area.hit(r.x + r.w - 1, r.y + r.h - 1)
+                );
                 assert!(r.x >= 14 && r.x + r.w <= 404 && r.y >= 69 && r.y + r.h <= 346);
                 assert!(seats.iter().all(|other| !r.overlaps(*other)));
                 seats.push(r);

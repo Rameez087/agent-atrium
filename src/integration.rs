@@ -186,9 +186,13 @@ fn publish_hook(dir: &Path, input: &Value, tracked: Option<(&str, &str)>) -> io:
             Status::Waiting,
             "Answer the agent's question in the terminal",
         ),
-        "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {
-            (Status::Working, "Using a tool")
-        }
+        "PreToolUse" => (
+            Status::Working,
+            model::tool_activity(field(input, "tool_name")),
+        ),
+        "PostToolUse" => (Status::Working, "Processing a tool result"),
+        "PostToolUseFailure" => (Status::Working, "Handling a tool failure"),
+        "PermissionDenied" => (Status::Working, "Tool permission denied"),
         "Stop" => (Status::Done, "Finished a turn"),
         "StopFailure" => (Status::Failed, "Claude ended the turn with an API error"),
         "SessionEnd" if matches!(field(input, "reason"), "clear" | "logout") => {

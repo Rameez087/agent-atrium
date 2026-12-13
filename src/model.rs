@@ -87,6 +87,23 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+// Use only known tool categories. Never put arguments, paths or prompts in activity text.
+pub fn tool_activity(name: &str) -> &'static str {
+    match name {
+        "Read" => "Reading a file",
+        "Write" => "Writing a file",
+        "Edit" | "MultiEdit" | "NotebookEdit" => "Editing a file",
+        "Grep" => "Searching file contents",
+        "Glob" => "Finding files",
+        "Bash" | "PowerShell" => "Running a command",
+        "WebFetch" => "Reading a web page",
+        "WebSearch" => "Searching the web",
+        "Agent" | "Task" => "Delegating a task",
+        "TodoWrite" | "TaskUpdate" | "TaskCreate" => "Updating tasks",
+        _ => "Using a tool",
+    }
+}
+
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 96

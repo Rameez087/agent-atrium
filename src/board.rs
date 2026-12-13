@@ -16,8 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PAGE: usize = 11;
-const ROSTER_ROWS: art::Rect = rect(419, 126, 199, PAGE as i32 * 16);
+const PAGE: usize = 7;
+const ROW_HEIGHT: i32 = 26;
+const ROSTER_ROWS: art::Rect = rect(419, 126, 199, PAGE as i32 * ROW_HEIGHT);
 const ROOMS: art::Rect = rect(172, 12, 127, 43);
 const AMBIENCE: art::Rect = rect(305, 12, 114, 43);
 const MUTE: art::Rect = rect(425, 12, 47, 43);
@@ -162,6 +163,7 @@ pub struct View {
     theme: Theme,
     still: bool,
     selected: Option<String>,
+    pointer: Option<Point>,
     filter: usize,
     page: usize,
     search: String,
@@ -188,6 +190,7 @@ impl View {
             theme,
             still,
             selected: None,
+            pointer: None,
             filter: 0,
             page: 0,
             search: String::new(),
@@ -261,7 +264,7 @@ impl View {
     fn target_at(&self, x: i32, y: i32) -> Option<&str> {
         if ROSTER_ROWS.hit(x, y) {
             self.rows
-                .get(((y - ROSTER_ROWS.y) / 16) as usize)
+                .get(((y - ROSTER_ROWS.y) / ROW_HEIGHT) as usize)
                 .map(String::as_str)
         } else {
             self.hit_sprites
@@ -292,6 +295,19 @@ impl View {
                 self.select_room();
             }
             return;
+        } else if let Some(index) = FILTERS.iter().position(|status| {
+            status.is_some_and(|state| {
+                let area = if paint::background(self.theme).is_some() {
+                    paint::AREAS[state.zone()]
+                } else {
+                    ZONES[state.zone()]
+                };
+                rect(area.x, area.y, area.w, 16).hit(x, y)
+            })
+        }) {
+            self.filter = if self.filter == index { 0 } else { index };
+            self.page = 0;
+            self.search.clear();
         } else if rect(515, 75, 101, 20).hit(x, y) {
             self.cycle_filter();
         } else if rect(419, 100, 199, 21).hit(x, y) {
@@ -534,42 +550,20 @@ impl View {
             }
             let count = group.len();
 
+            let status = *FILTERS.iter().flatten().find(|s| s.zone() == zone).unwrap();
+            let active = FILTERS[self.filter] == Some(status);
             if painted {
-                let status = FILTERS.iter().flatten().find(|s| s.zone() == zone).unwrap();
-                let x = 15 + zone as i32 % 4 * 97;
-                let y = 349 + zone as i32 / 4 * 13;
-                f.text(
-                    x,
-                    y,
-                    &format!("{} {}", status.label(), count),
-                    status.color(),
-                    1,
-                );
+                paint::section(f, status, count, active);
             } else {
-                f.fill(rect(r.x, r.y + 1, r.w, 13), 0x332e38);
-                if let Some(status) = FILTERS
-                    .iter()
-                    .flatten()
-                    .find(|status| status.zone() == zone)
-                {
-                    f.fill(rect(r.x, r.y + 14, r.w, 2), status.color());
-                }
-                let total = count.to_string();
-                let label_budget = ((r.w - 7) / 8) as usize - total.len();
-                f.text(
-                    r.x + 2,
-                    r.y + 4,
-                    &clip(self.theme.zones()[zone], label_budget),
-                    INK,
-                    1,
-                );
-                f.text(
-                    r.x + r.w - 2 - total.len() as i32 * 8,
-                    r.y + 4,
-                    &total,
-                    INK,
-                    1,
-                );
+                let (bg, fg) = if active {
+                    (status.color(), BG)
+                } else {
+                    (BG, status.color())
+                };
+                f.fill(rect(r.x, r.y, r.w, 14), bg);
+                f.fill(rect(r.x, r.y + 14, r.w, 2), status.color());
+                f.label(r.x + 3, r.y + 1, r.w - 28, status.label(), fg);
+                f.label(r.x + r.w - 24, r.y + 1, 24, &count.to_string(), fg);
             }
             for (seat, agent) in visible.into_iter().enumerate() {
                 let end = if painted {
@@ -589,7 +583,7 @@ impl View {
                 } else {
                     motion.point(now)
                 };
-                let shift = if !self.still && !moving && agent.status == Status::Idle {
+                let shift = if !painted && !self.still && !moving && agent.status == Status::Idle {
                     let tick = self.started.elapsed().as_millis() as usize / 350;
                     [0, 1, 3, 4, 3, 1][(tick + seat) % 6]
                 } else {
@@ -602,7 +596,18 @@ impl View {
         display.sort_by_key(|&(_, y, _, agent, moving)| (moving, !self.is_selected(agent), y));
         for (x, y, step, agent, moving) in display {
             if painted {
-                let bounds = rect(x - 16, y - 17, 34, 34);
+                let bounds = if moving {
+                    rect(x - 16, y - 17, 34, 34)
+                } else {
+                    rect(x - 23, y - 17, 46, 43)
+                };
+                if moving
+                    && paint::AREAS
+                        .iter()
+                        .any(|a| rect(a.x, a.y, a.w, 16).overlaps(bounds))
+                {
+                    continue;
+                }
                 if moving
                     && self
                         .hit_sprites
@@ -614,6 +619,15 @@ impl View {
                 let selected = self.is_selected(agent);
                 self.gallery
                     .agent(f, self.theme, agent, (x, y), selected, step);
+                if !moving {
+                    let (bg, fg) = if selected {
+                        (INK, BG)
+                    } else {
+                        (BG, agent.status.color())
+                    };
+                    f.rounded(rect(x - 23, y + 14, 46, 12), 3, bg);
+                    f.label(x - 21, y + 14, 42, &agent.name, fg);
+                }
                 self.hit_sprites.push((bounds, agent.id.clone()));
                 continue;
             }
@@ -646,7 +660,29 @@ impl View {
             );
             self.hit_sprites.push((bounds, agent.id.clone()));
         }
-        if !self.still && self.theme == Theme::Dojo {
+        let hover = self.pointer.and_then(|(x, y)| self.target_at(x, y));
+        if painted || hover.is_some() {
+            f.rounded(rect(14, 349, 390, 26), 5, PANEL);
+            if let Some(agent) = agents.iter().find(|a| hover == Some(a.id.as_str())) {
+                f.label(
+                    21,
+                    350,
+                    376,
+                    &format!("{}   ·   {}", agent.status.label(), agent.name),
+                    agent.status.color(),
+                );
+                f.label(21, 362, 376, &agent.detail, INK);
+            } else {
+                f.label(
+                    21,
+                    356,
+                    376,
+                    "Click a heading to filter or reset. Hover over an agent for details.",
+                    MUTED,
+                );
+            }
+        }
+        if !painted && !self.still && self.theme == Theme::Dojo {
             let tick = self.started.elapsed().as_millis() as i32 / 150;
             for (i, (px, py)) in [(44, 147), (86, 176), (43, 203)].into_iter().enumerate() {
                 let drift = (tick + i as i32 * 9) % 24;
@@ -693,10 +729,10 @@ impl View {
         self.page = self.page.min(self.pages - 1);
         self.rows.clear();
         for (row, agent) in roster.iter().skip(self.page * PAGE).take(PAGE).enumerate() {
-            let y = ROSTER_ROWS.y + row as i32 * 16;
+            let y = ROSTER_ROWS.y + row as i32 * ROW_HEIGHT;
             let selected = self.is_selected(agent);
             f.fill(
-                rect(419, y, 199, 15),
+                rect(419, y, 199, ROW_HEIGHT - 1),
                 if selected {
                     0x485046
                 } else if row % 2 == 0 {
@@ -728,6 +764,7 @@ impl View {
                 agent.status.color(),
                 1,
             );
+            f.label(433, y + 12, 181, &agent.detail, MUTED);
             self.rows.push(agent.id.clone());
         }
         if self.rows.is_empty() {
@@ -1002,15 +1039,16 @@ pub fn desktop(
         if !mouse {
             dragging = false;
         }
+        #[cfg(windows)]
+        let cursor = window
+            .get_unscaled_mouse_pos(MouseMode::Discard)
+            .and_then(|point| scene_cursor(point, window.get_size()));
+        #[cfg(not(windows))]
+        let cursor = window
+            .get_mouse_pos(MouseMode::Discard)
+            .map(|(x, y)| (x as i32 / scale as i32, y as i32 / scale as i32));
+        view.pointer = cursor;
         if mouse && (!previous_mouse || dragging) {
-            #[cfg(windows)]
-            let cursor = window
-                .get_unscaled_mouse_pos(MouseMode::Discard)
-                .and_then(|point| scene_cursor(point, window.get_size()));
-            #[cfg(not(windows))]
-            let cursor = window
-                .get_mouse_pos(MouseMode::Discard)
-                .map(|(x, y)| (x as i32 / scale as i32, y as i32 / scale as i32));
             if let Some((x, y)) = cursor {
                 if dragging || VOLUME.hit(x, y) {
                     dragging = true;
@@ -1396,7 +1434,10 @@ mod tests {
         view.selected = Some(agents[49].id.clone());
         view.draw(&mut f, &agents, true, None);
         assert_eq!(view.pages, 50_usize.div_ceil(PAGE));
-        assert_eq!(view.hit_sprites.len(), SEATS[Status::Waiting.zone()]);
+        assert_eq!(
+            view.hit_sprites.len(),
+            paint::CAPACITY[Status::Waiting.zone()]
+        );
         assert!(view.hit_sprites.iter().any(|(_, id)| id == &agents[49].id));
         let mut rows = Vec::new();
         for page in 0..view.pages {
@@ -1407,6 +1448,31 @@ mod tests {
         rows.sort();
         rows.dedup();
         assert_eq!(rows.len(), 50);
+    }
+
+    #[test]
+    fn section_headers_toggle_and_show_only_the_matching_state() {
+        let agents = model::demo(50);
+        for theme in [Theme::Reef, Theme::Office] {
+            let mut view = View::new(theme, true);
+            let mut frame = Frame::new();
+            for status in FILTERS.iter().flatten() {
+                let area = if theme == Theme::Office {
+                    ZONES[status.zone()]
+                } else {
+                    paint::AREAS[status.zone()]
+                };
+                view.click(area.x + 5, area.y + 5);
+                view.draw(&mut frame, &agents, true, None);
+                assert_eq!(FILTERS[view.filter], Some(*status));
+                assert!(!view.rows.is_empty());
+                for id in &view.rows {
+                    assert!(agents.iter().any(|a| a.id == *id && a.status == *status));
+                }
+                view.click(area.x + 5, area.y + 5);
+                assert_eq!(view.filter, 0);
+            }
+        }
     }
 
     #[test]
@@ -1424,10 +1490,10 @@ mod tests {
             .iter()
             .map(|id| agents.iter().find(|agent| &agent.id == id).unwrap().status)
             .collect();
-        assert!(states[..waiting]
+        assert!(states[..waiting.min(PAGE)]
             .iter()
             .all(|status| *status == Status::Waiting));
-        assert!(!states[waiting..].contains(&Status::Waiting));
+        assert!(!states[waiting.min(PAGE)..].contains(&Status::Waiting));
         view.search = "aki".into();
         view.draw(&mut f, &agents, true, None);
         assert_eq!(view.rows.len(), 4);
